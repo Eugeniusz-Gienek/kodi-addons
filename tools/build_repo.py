@@ -97,8 +97,11 @@ def main(out_dir, addon_dirs):
         f.write(addons)
     with open(os.path.join(out_dir, "addons.xml.md5"), "w") as f:
         f.write(hashlib.md5(addons.encode("utf-8")).hexdigest())
-    # Kodi's file manager reads the links of a plain page like this one
-    items = "\n".join('<li><a href="%s">%s</a></li>' % (l, l) for l in links)
+    # Kodi's file manager reads the links of a plain page like this one. It also remembers what it saw here, and
+    # later treats a file in this folder that wasn't listed as missing, without even asking the server: so
+    # everything Kodi reads from this folder is listed, addons.xml.md5 above all (the repository checks it first)
+    files = links + ["addons.xml", "addons.xml.md5"]
+    items = "\n".join('<li><a href="%s">%s</a></li>' % (l, l) for l in files)
     with open(os.path.join(out_dir, "index.html"), "w", encoding="utf-8") as f:
         f.write("<!DOCTYPE html>\n<html><head><meta charset=\"utf-8\"><title>Kodi add-ons</title></head>"
                 "<body><h1>Kodi add-ons by Eugeniusz-Gienek</h1>\n<p>In Kodi: add this address as a file "
