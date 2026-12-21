@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<addon id="service.kmsvnc" name="VNC Server (kmsvnc)" version="1.0.0" provider-name="Eugeniusz-Gienek">
+  <requires>
+    <import addon="xbmc.python" version="3.0.0"/>
+  </requires>
+  <extension point="xbmc.service" library="service.py"/>
+  <extension point="xbmc.addon.metadata">
+    <summary lang="en_GB">Kodi's screen in any VNC app</summary>
+    <summary lang="pl_PL">Ekran Kodi w dowolnej aplikacji VNC</summary>
+    <summary lang="de_DE">Kodis Bildschirm in jeder VNC-App</summary>
+    <summary lang="uk_UA">Екран Kodi в будь-якому застосунку VNC</summary>
+    <description lang="en_GB">Shows Kodi's screen to VNC apps on your network and takes their mouse and keyboard, while Kodi runs. It works below Kodi, on the graphics card's own picture (kmsvnc), so menus, videos and everything else are there as on the TV.
+A password is made on this box at the first start; apps allowed to control Kodi (like Kinopilot) can pick it up by themselves. For LibreELEC, CoreELEC and other systems where Kodi runs with full rights.</description>
+    <description lang="pl_PL">Pokazuje ekran Kodi aplikacjom VNC w twojej sieci i przyjmuje od nich mysz i klawiaturę, dopóki Kodi działa. Działa pod Kodi, na obrazie samej karty graficznej (kmsvnc), więc menu, filmy i cała reszta są tam jak na telewizorze.
+Hasło powstaje na tym urządzeniu przy pierwszym uruchomieniu; aplikacje, które mogą sterować Kodi (jak Kinopilot), mogą je pobrać same. Dla LibreELEC, CoreELEC i innych systemów, w których Kodi działa z pełnymi uprawnieniami.</description>
+    <description lang="de_DE">Zeigt Kodis Bildschirm VNC-Apps in deinem Netzwerk und nimmt deren Maus und Tastatur an, solange Kodi läuft. Es arbeitet unterhalb von Kodi, am Bild der Grafikkarte selbst (kmsvnc), also sind Menüs, Videos und alles andere dort wie am Fernseher.
+Beim ersten Start wird auf diesem Gerät ein Passwort erzeugt; Apps, die Kodi steuern dürfen (wie Kinopilot), holen es sich selbst. Für LibreELEC, CoreELEC und andere Systeme, auf denen Kodi mit vollen Rechten läuft.</description>
+    <description lang="uk_UA">Показує екран Kodi застосункам VNC у вашій мережі й приймає від них мишу та клавіатуру, поки Kodi працює. Працює під Kodi, на зображенні самої відеокарти (kmsvnc), тож меню, відео й усе інше там, як на телевізорі.
+Пароль створюється на цьому пристрої під час першого запуску; застосунки, яким дозволено керувати Kodi (як Kinopilot), можуть отримати його самі. Для LibreELEC, CoreELEC та інших систем, де Kodi працює з повними правами.</description>
+    <platform>linux</platform>
+    <license>Apache-2.0 AND MIT</license>
+    <source>https://github.com/Eugeniusz-Gienek/kodi-addons</source>
+    <news>1.0.0: first version, with kmsvnc's compressed updates (Tight JPEG, ZRLE), mouse mode and Intel capture</news>
+    <assets>
+      <icon>resources/icon.png</icon>
+    </assets>
+  </extension>
+</addon>

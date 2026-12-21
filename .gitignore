@@ -1,0 +1,4 @@
+# Built by CI from the kmsvnc commit in KMSVNC_REF
+service.kmsvnc/bin/kmsvnc-*
+site/
+__pycache__/

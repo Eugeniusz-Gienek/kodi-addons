@@ -1,0 +1,89 @@
+name: Kodi repository
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  kmsvnc:
+    name: kmsvnc ${{ matrix.arch }}
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          # Static (musl): runs on any Linux with that CPU, whatever its C library
+          - arch: x86_64
+            target: x86_64-unknown-linux-musl
+          - arch: aarch64
+            target: aarch64-unknown-linux-musl
+          - arch: armv7
+            target: armv7-unknown-linux-musleabihf
+    steps:
+      - uses: actions/checkout@v4
+      - name: Source (the commit in KMSVNC_REF)
+        run: |
+          git clone https://github.com/Eugeniusz-Gienek/kmsvnc.git src
+          git -C src checkout "$(cat KMSVNC_REF)"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: taiki-e/install-action@cross
+      - name: Build
+        working-directory: src
+        run: cross build --release --target ${{ matrix.target }}
+      - name: Check it's static
+        run: |
+          file src/target/${{ matrix.target }}/release/kmsvnc
+          file src/target/${{ matrix.target }}/release/kmsvnc | grep -q "statically linked"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kmsvnc-${{ matrix.arch }}
+          path: src/target/${{ matrix.target }}/release/kmsvnc
+
+  site:
+    needs: kmsvnc
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Binaries into the add-on
+        run: |
+          for arch in x86_64 aarch64 armv7; do
+            cp "artifacts/kmsvnc-$arch/kmsvnc" "service.kmsvnc/bin/kmsvnc-$arch"
+            chmod 755 "service.kmsvnc/bin/kmsvnc-$arch"
+          done
+          ls -l service.kmsvnc/bin
+      - name: Tests
+        run: python3 -m unittest discover -s tests -v
+      - name: Site
+        run: python3 tools/build_repo.py site service.kmsvnc repository.eugeniusz-gienek
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zips
+          path: |
+            site/*/*.zip
+      - uses: actions/upload-pages-artifact@v3
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          path: site
+
+  deploy:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: site
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

@@ -1,0 +1,84 @@
+# Kodi Media Center language file
+# Addon Name: VNC Server (kmsvnc)
+# Addon id: service.kmsvnc
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Language: uk_ua\n"
+
+msgctxt "#30000"
+msgid "General"
+msgstr "Загальні"
+
+msgctxt "#30001"
+msgid "Share Kodi's screen"
+msgstr "Ділитися екраном Kodi"
+
+msgctxt "#30002"
+msgid "Port"
+msgstr "Порт"
+
+msgctxt "#30003"
+msgid "Ask for a password"
+msgstr "Вимагати пароль"
+
+msgctxt "#30004"
+msgid "Password"
+msgstr "Пароль"
+
+msgctxt "#30005"
+msgid "Let apps that control Kodi pick up the password"
+msgstr "Дозволити застосункам, що керують Kodi, отримати пароль"
+
+msgctxt "#30006"
+msgid "VNC pointer works as"
+msgstr "Вказівник VNC працює як"
+
+msgctxt "#30007"
+msgid "Mouse"
+msgstr "Миша"
+
+msgctxt "#30008"
+msgid "Touch"
+msgstr "Дотик"
+
+msgctxt "#30009"
+msgid "Frames per second"
+msgstr "Кадрів на секунду"
+
+msgctxt "#30011"
+msgid "While on, VNC apps on your network can see Kodi's screen and use it."
+msgstr "Поки ввімкнено, застосунки VNC у вашій мережі бачать екран Kodi й можуть ним користуватися."
+
+msgctxt "#30012"
+msgid "VNC apps connect here; 5900 is what they try first."
+msgstr "Сюди під'єднуються застосунки VNC; 5900 вони пробують першим."
+
+msgctxt "#30013"
+msgid "Without a password, anyone on your network can see and use Kodi's screen."
+msgstr "Без пароля будь-хто у вашій мережі може бачити екран Kodi й користуватися ним."
+
+msgctxt "#30014"
+msgid "Made on this box at the first start. Change it here; empty, a new one is made. VNC uses its first 8 characters."
+msgstr "Створюється на цьому пристрої під час першого запуску. Його можна змінити тут; якщо порожнє, буде створено новий. VNC використовує перші 8 символів."
+
+msgctxt "#30015"
+msgid "Remote apps that are allowed to control Kodi (like Kinopilot) then connect without typing it. Anything allowed to control Kodi could already do as much."
+msgstr "Застосунки, яким дозволено керувати Kodi (як Kinopilot), тоді під'єднуються без введення пароля. Усе, що може керувати Kodi, й так може стільки ж."
+
+msgctxt "#30016"
+msgid "Mouse: a cursor with buttons and a wheel. Touch: a tap is a touch on the screen."
+msgstr "Миша: курсор із кнопками й коліщатком. Дотик: торкання — це дотик до екрана."
+
+msgctxt "#30017"
+msgid "More is smoother and uses more of the box."
+msgstr "Більше — плавніше, але більше навантаження на пристрій."
+
+msgctxt "#30020"
+msgid "Password"
+msgstr "Пароль"
+
+msgctxt "#30021"
+msgid "Advanced"
+msgstr "Додатково"

@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<addon id="repository.eugeniusz-gienek" name="Eugeniusz-Gienek's add-ons" version="1.0.0" provider-name="Eugeniusz-Gienek">
+  <extension point="xbmc.addon.repository" name="Eugeniusz-Gienek's add-ons">
+    <dir>
+      <info compressed="false">https://eugeniusz-gienek.github.io/kodi-addons/addons.xml</info>
+      <checksum>https://eugeniusz-gienek.github.io/kodi-addons/addons.xml.md5</checksum>
+      <datadir zip="true">https://eugeniusz-gienek.github.io/kodi-addons/</datadir>
+      <hashes>sha256</hashes>
+    </dir>
+  </extension>
+  <extension point="xbmc.addon.metadata">
+    <summary lang="en_GB">Add-ons by Eugeniusz-Gienek</summary>
+    <summary lang="pl_PL">Dodatki od Eugeniusz-Gienek</summary>
+    <summary lang="de_DE">Add-ons von Eugeniusz-Gienek</summary>
+    <summary lang="uk_UA">Додатки від Eugeniusz-Gienek</summary>
+    <description lang="en_GB">Kodi add-ons made alongside Kinopilot, the remote for Kodi, such as VNC Server (kmsvnc).</description>
+    <description lang="pl_PL">Dodatki do Kodi powstające razem z Kinopilotem, pilotem do Kodi, na przykład VNC Server (kmsvnc).</description>
+    <description lang="de_DE">Kodi-Add-ons, die neben Kinopilot entstehen, der Fernbedienung für Kodi, etwa VNC Server (kmsvnc).</description>
+    <description lang="uk_UA">Додатки для Kodi, що з'являються разом із Kinopilot, пультом для Kodi, наприклад VNC Server (kmsvnc).</description>
+    <platform>all</platform>
+    <license>Apache-2.0</license>
+    <source>https://github.com/Eugeniusz-Gienek/kodi-addons</source>
+    <assets>
+      <icon>icon.png</icon>
+    </assets>
+  </extension>
+</addon>
