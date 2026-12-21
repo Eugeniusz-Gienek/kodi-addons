@@ -51,10 +51,13 @@ def new_password():
 
 
 def binaries(bin_dir, machine=None):
-    """The binaries that could run here, best first"""
+    """The binaries that could run here, best first (a plain bin/kmsvnc, built for this very system, first)"""
     machine = (machine or platform.machine() or "").lower()
     names = ARCHES.get(machine, [])
     found = []
+    plain = os.path.join(bin_dir, "kmsvnc")
+    if os.path.isfile(plain):
+        found.append(plain)
     for arch in names:
         path = os.path.join(bin_dir, "kmsvnc-" + arch)
         if os.path.isfile(path):

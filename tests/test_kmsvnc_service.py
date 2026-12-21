@@ -101,6 +101,9 @@ class RunnerTest(unittest.TestCase):
                          [os.path.basename(p)[7:] for p in k.binaries(self.bin, "aarch64")])
         self.assertEqual(["armv7"], [os.path.basename(p)[7:] for p in k.binaries(self.bin, "armv7l")])
         self.assertEqual([], k.binaries(self.bin, "riscv64"))
+        # Built for this system (a LibreELEC package): that one
+        open(os.path.join(self.bin, "kmsvnc"), "w").close()
+        self.assertEqual("kmsvnc", os.path.basename(k.binaries(self.bin, "riscv64")[0]))
 
     def test_passwords(self):
         p = k.new_password()
