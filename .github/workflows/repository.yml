@@ -63,6 +63,8 @@ jobs:
             chmod 755 "service.kmsvnc/bin/kmsvnc-$arch"
           done
           ls -l service.kmsvnc/bin
+      - name: The x86_64 build starts (the runner is x86_64)
+        run: service.kmsvnc/bin/kmsvnc-x86_64 --help | tee /dev/stderr | grep -q -- "--pointer"
       - name: Tests
         run: python3 -m unittest discover -s tests -v
       - name: Site
