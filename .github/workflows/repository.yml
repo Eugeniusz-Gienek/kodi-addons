@@ -35,11 +35,14 @@ jobs:
       - uses: taiki-e/install-action@cross
       - name: Build
         working-directory: src
+        env:
+          # Smaller: no debug symbols in the add-on
+          CARGO_PROFILE_RELEASE_STRIP: "true"
         run: cross build --release --target ${{ matrix.target }}
       - name: Check it's static
         run: |
           file src/target/${{ matrix.target }}/release/kmsvnc
-          file src/target/${{ matrix.target }}/release/kmsvnc | grep -q "statically linked"
+          file src/target/${{ matrix.target }}/release/kmsvnc | grep -Eq "statically linked|static-pie linked"
       - uses: actions/upload-artifact@v4
         with:
           name: kmsvnc-${{ matrix.arch }}
