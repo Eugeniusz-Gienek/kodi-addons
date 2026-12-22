@@ -39,6 +39,28 @@ While it runs, what's needed to connect is on Kodi's home window, readable with 
 | `Window(Home).Property(kmsvnc.pointer)` | `mouse` or `touch` |
 | `Window(Home).Property(kmsvnc.error)` | why it isn't running, when it isn't |
 
+## YouTube Cast Receiver
+
+Kodi shows up in the cast list of the YouTube and YouTube Music apps on phones and tablets in your network, like a
+TV does. Pick it, and what you play is played on Kodi; the app stays the remote: pause, seeking, volume, next and
+previous in the queue. Kodi plays it with the [YouTube add-on](https://github.com/anxdpanic/plugin.video.youtube) or
+[Tubed](https://github.com/anxdpanic/plugin.video.tubed), whichever is installed (or the one picked in the settings).
+
+How it works: Kodi answers the app's search on the network (SSDP and DIAL), takes the pairing code the app sends
+and registers with YouTube's lounge servers as a screen, the way smart TVs do. It's based on
+[TubeCast](https://github.com/enen92/script.tubecast) by enen92 for the network and Kodi parts, and follows
+[yt-cast-receiver](https://github.com/patrickkfkan/yt-cast-receiver) by Patrick Kan for talking to YouTube (both
+MIT licensed, as is this add-on).
+
+- a note on the TV when a phone connects or disconnects (can be switched off)
+- the name the apps show is Kodi's device name, or one set in the add-on settings
+- "Stop casting" in the app stops the video; a phone that only went to sleep leaves it playing
+- casts play YouTube's original audio, even where the YouTube add-on would start a translated (dubbed) track;
+  a setting leaves that to the add-on instead, and a track picked in the phone's app is followed
+- YouTube's own autoplay of related videos isn't there; the queue is
+
+Settings → *Detailed log* writes every step to Kodi's log, for when something doesn't work.
+
 ## Installing the repository
 
 1. In Kodi: Settings → System → Add-ons → turn on *Unknown sources*.

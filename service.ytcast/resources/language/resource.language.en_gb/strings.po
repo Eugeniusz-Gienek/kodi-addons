@@ -1,0 +1,112 @@
+# Kodi Media Center language file
+# Addon Name: YouTube Cast Receiver
+# Addon id: service.ytcast
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Language: en_gb\n"
+
+msgctxt "#30000"
+msgid "General"
+msgstr ""
+
+msgctxt "#30001"
+msgid "Name shown in the YouTube app"
+msgstr ""
+
+msgctxt "#30002"
+msgid "Play with"
+msgstr ""
+
+msgctxt "#30003"
+msgid "Automatic"
+msgstr ""
+
+msgctxt "#30004"
+msgid "YouTube add-on"
+msgstr ""
+
+msgctxt "#30005"
+msgid "Tubed"
+msgstr ""
+
+msgctxt "#30006"
+msgid "Message on the TV when a phone connects or disconnects"
+msgstr ""
+
+msgctxt "#30007"
+msgid "Port"
+msgstr ""
+
+msgctxt "#30008"
+msgid "Detailed log"
+msgstr ""
+
+msgctxt "#30009"
+msgid "Audio"
+msgstr ""
+
+msgctxt "#30011"
+msgid "Leave it empty to use Kodi's device name (Settings → Services → General → Device name)."
+msgstr ""
+
+msgctxt "#30012"
+msgid "Which add-on plays what's cast. Automatic: the YouTube add-on when it's installed, otherwise Tubed."
+msgstr ""
+
+msgctxt "#30016"
+msgid "Shows who started or stopped casting to Kodi."
+msgstr ""
+
+msgctxt "#30017"
+msgid "Where YouTube apps reach Kodi in your network. If it's taken, a free one is used."
+msgstr ""
+
+msgctxt "#30018"
+msgid "Writes each step to Kodi's log, to look into problems. Best left off otherwise."
+msgstr ""
+
+msgctxt "#30019"
+msgid "Original: what was recorded, even when the YouTube add-on would start a translated (dubbed) track. As the add-on chooses: its own audio settings decide. Other tracks can still be picked in Kodi's audio settings while it plays."
+msgstr ""
+
+msgctxt "#30020"
+msgid "Advanced"
+msgstr ""
+
+msgctxt "#30021"
+msgid "Original"
+msgstr ""
+
+msgctxt "#30022"
+msgid "As the playing add-on chooses"
+msgstr ""
+
+msgctxt "#30100"
+msgid "Ready: in the YouTube app, tap the cast icon and pick \"%s\""
+msgstr ""
+
+msgctxt "#30101"
+msgid "Connected: %s"
+msgstr ""
+
+msgctxt "#30102"
+msgid "Disconnected: %s"
+msgstr ""
+
+msgctxt "#30103"
+msgid "Can't reach YouTube; casting works again as soon as it can"
+msgstr ""
+
+msgctxt "#30104"
+msgid "Can't listen for YouTube apps in the network (port 1900 is taken)"
+msgstr ""
+
+msgctxt "#30105"
+msgid "To play casts, install the YouTube add-on or Tubed"
+msgstr ""
+
+msgctxt "#30106"
+msgid "Can't play: %s isn't installed"
+msgstr ""

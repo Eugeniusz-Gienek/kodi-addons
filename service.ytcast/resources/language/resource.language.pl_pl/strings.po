@@ -1,0 +1,112 @@
+# Kodi Media Center language file
+# Addon Name: YouTube Cast Receiver
+# Addon id: service.ytcast
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Language: pl_pl\n"
+
+msgctxt "#30000"
+msgid "General"
+msgstr "Ogólne"
+
+msgctxt "#30001"
+msgid "Name shown in the YouTube app"
+msgstr "Nazwa widoczna w aplikacji YouTube"
+
+msgctxt "#30002"
+msgid "Play with"
+msgstr "Odtwarzaj przez"
+
+msgctxt "#30003"
+msgid "Automatic"
+msgstr "Automatycznie"
+
+msgctxt "#30004"
+msgid "YouTube add-on"
+msgstr "Dodatek YouTube"
+
+msgctxt "#30005"
+msgid "Tubed"
+msgstr "Tubed"
+
+msgctxt "#30006"
+msgid "Message on the TV when a phone connects or disconnects"
+msgstr "Komunikat na telewizorze, gdy telefon się łączy lub rozłącza"
+
+msgctxt "#30007"
+msgid "Port"
+msgstr "Port"
+
+msgctxt "#30008"
+msgid "Detailed log"
+msgstr "Szczegółowy log"
+
+msgctxt "#30009"
+msgid "Audio"
+msgstr "Dźwięk"
+
+msgctxt "#30011"
+msgid "Leave it empty to use Kodi's device name (Settings → Services → General → Device name)."
+msgstr "Zostaw puste, aby użyć nazwy urządzenia Kodi (Ustawienia → Usługi → Ogólne → Nazwa urządzenia)."
+
+msgctxt "#30012"
+msgid "Which add-on plays what's cast. Automatic: the YouTube add-on when it's installed, otherwise Tubed."
+msgstr "Który dodatek odtwarza to, co przesłane. Automatycznie: dodatek YouTube, jeśli jest zainstalowany, a jeśli nie, Tubed."
+
+msgctxt "#30016"
+msgid "Shows who started or stopped casting to Kodi."
+msgstr "Pokazuje, kto zaczął lub przestał przesyłać do Kodi."
+
+msgctxt "#30017"
+msgid "Where YouTube apps reach Kodi in your network. If it's taken, a free one is used."
+msgstr "Pod tym portem aplikacje YouTube znajdują Kodi w twojej sieci. Jeśli jest zajęty, używany jest wolny."
+
+msgctxt "#30018"
+msgid "Writes each step to Kodi's log, to look into problems. Best left off otherwise."
+msgstr "Zapisuje każdy krok w logu Kodi, do szukania problemów. Poza tym lepiej zostawić wyłączone."
+
+msgctxt "#30019"
+msgid "Original: what was recorded, even when the YouTube add-on would start a translated (dubbed) track. As the add-on chooses: its own audio settings decide. Other tracks can still be picked in Kodi's audio settings while it plays."
+msgstr "Oryginalny: nagrany dźwięk, nawet gdy dodatek YouTube włączyłby przetłumaczoną (dubbingowaną) ścieżkę. Jak wybierze dodatek: decydują jego własne ustawienia dźwięku. Inne ścieżki można też wybrać w ustawieniach dźwięku Kodi podczas odtwarzania."
+
+msgctxt "#30020"
+msgid "Advanced"
+msgstr "Zaawansowane"
+
+msgctxt "#30021"
+msgid "Original"
+msgstr "Oryginalny"
+
+msgctxt "#30022"
+msgid "As the playing add-on chooses"
+msgstr "Jak wybierze dodatek odtwarzający"
+
+msgctxt "#30100"
+msgid "Ready: in the YouTube app, tap the cast icon and pick \"%s\""
+msgstr "Gotowe: w aplikacji YouTube dotknij ikony przesyłania i wybierz „%s”"
+
+msgctxt "#30101"
+msgid "Connected: %s"
+msgstr "Połączono: %s"
+
+msgctxt "#30102"
+msgid "Disconnected: %s"
+msgstr "Rozłączono: %s"
+
+msgctxt "#30103"
+msgid "Can't reach YouTube; casting works again as soon as it can"
+msgstr "Brak połączenia z YouTube; przesyłanie zadziała znowu, gdy tylko połączenie wróci"
+
+msgctxt "#30104"
+msgid "Can't listen for YouTube apps in the network (port 1900 is taken)"
+msgstr "Nie można nasłuchiwać aplikacji YouTube w sieci (port 1900 jest zajęty)"
+
+msgctxt "#30105"
+msgid "To play casts, install the YouTube add-on or Tubed"
+msgstr "Aby odtwarzać przesłane filmy, zainstaluj dodatek YouTube albo Tubed"
+
+msgctxt "#30106"
+msgid "Can't play: %s isn't installed"
+msgstr "Nie można odtworzyć: %s nie jest zainstalowany"
