@@ -211,7 +211,7 @@ class Service(object):
 
     def run(self):
         self.start()
-        last_tick = time.time()
+        last_tick = last_check = time.time()
         try:
             while not self.monitor.abortRequested():
                 if self.settings_changed:
@@ -222,6 +222,9 @@ class Service(object):
                 except queue.Empty:
                     pass
                 now = time.time()
+                if self.receiver and now - last_check >= 1:
+                    last_check = now
+                    self.receiver.check()
                 if now - last_tick >= TICK:
                     last_tick = now
                     self.player.check()

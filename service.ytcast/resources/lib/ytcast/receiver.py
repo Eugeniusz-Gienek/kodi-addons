@@ -8,6 +8,7 @@ from Kodi's own thread only, the player is anything with the Player methods belo
 """
 
 import json
+import time
 import uuid
 
 from . import audio
@@ -150,6 +151,9 @@ def parse_senders(payload):
     return senders
 
 
+LEAVING_GRACE = 10
+
+
 class Receiver(object):
     """sessions: theme -> session (with .send(messages) and .theme). notify(kind, sender) tells the TV about
     senders coming and going ("connected"/"disconnected"); log(message, debug=False)."""
@@ -165,6 +169,8 @@ class Receiver(object):
         self.active = None  # the theme whose senders are connected
         self.senders = []
         self.away = set()  # senders gone without saying so (their app asleep), not told about when back
+        self.leaving = None  # (when, sender): the last sender said goodbye; the video stops unless it's back by then
+        self.clock = time.time
         self.starting = set(sessions)  # sessions whose first loungeStatus is still to come
         self._previous = None
         self._loading_at = None
@@ -222,6 +228,7 @@ class Receiver(object):
     def _switch(self, theme):
         if self.active == theme:
             return
+        self.leaving = None
         if self.active is not None:
             self.log("switching to %s senders" % p.CLIENT_NAMES.get(theme, theme))
             old = self.active
@@ -342,7 +349,14 @@ class Receiver(object):
             return []
         self.log("%s connected (%s)" % (sender.name, p.CLIENT_NAMES.get(theme, theme)))
         self.senders.append(sender)
-        if sender.id in self.away:
+        if self.leaving is not None:
+            # Back within the grace (the YouTube app says goodbye and hello again when its player is minimised)
+            self.log("%s is back, carrying on" % sender.name)
+            quiet = self.leaving[1].id == sender.id
+            self.leaving = None
+            if not quiet:
+                self.notify("connected", sender)
+        elif sender.id in self.away:
             # Back after its app went to sleep or lost the network: no news for the TV
             self.away.discard(sender.id)
         else:
@@ -361,18 +375,35 @@ class Receiver(object):
             self.log("%s went away" % sender.name)
             self.away.add(sender.id)
             return
-        self.log("%s disconnected" % sender.name)
         self.away.discard(sender.id)
-        self.notify("disconnected", sender)
-        if not self.senders:
-            # Stopped casting: like on a TV, the video stops and the queue goes
-            self._reset()
+        if self.senders:
+            self.log("%s disconnected" % sender.name)
+            self.notify("disconnected", sender)
+            return
+        # Stop casting: like on a TV, the video stops and the queue goes. Not at once: the YouTube app also says
+        # goodbye when its player is swiped down to the small one, and is back a few seconds later.
+        self.log("%s disconnected; stopping unless it's back within %d s" % (sender.name, LEAVING_GRACE))
+        self.leaving = (self.clock() + LEAVING_GRACE, sender)
+
+    def check(self):
+        """Called often (about every second): a goodbye whose grace has run out stops the video"""
+        if self.leaving is not None and self.clock() >= self.leaving[0]:
+            sender = self.leaving[1]
+            self.leaving = None
+            if not self.senders:
+                self.log("%s didn't come back: stopping" % sender.name)
+                self.notify("disconnected", sender)
+                self._reset()
 
     def _playlist(self, theme, aid, name, data):
         before = _key(self.playlist.current)
         had = (self.playlist.has_previous, self.playlist.has_next)
         self.playlist.update(name, data, theme)
         after = self.playlist.current
+        if name == "setPlaylist" and after and before and after["id"] == before[0] and \
+                self.status in (p.PLAYING, p.PAUSED, p.LOADING):
+            # The video that's on already (a phone coming back sends it again): it carries on where it is
+            before = _key(after)
         if name == "setPlaylist" and (before != _key(after)):
             if after:
                 self._play(after, _int(data.get("currentTime")), aid)

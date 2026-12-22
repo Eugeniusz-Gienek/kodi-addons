@@ -54,7 +54,8 @@ MIT licensed, as is this add-on).
 
 - a note on the TV when a phone connects or disconnects (can be switched off)
 - the name the apps show is Kodi's device name, or one set in the add-on settings
-- "Stop casting" in the app stops the video; a phone that only went to sleep leaves it playing
+- "Stop casting" in the app stops the video, 10 seconds later: the app says the same goodbye for a moment when its
+  player is swiped down to the small one; a phone that only went to sleep leaves it playing
 - casts play YouTube's original audio, even where the YouTube add-on would start a translated (dubbed) track;
   a setting leaves that to the add-on instead, and a track picked in the phone's app is followed
 - YouTube's own autoplay of related videos isn't there; the queue is

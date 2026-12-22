@@ -292,14 +292,44 @@ class ReceiverTest(unittest.TestCase):
         self.assertEqual(len(self.r.senders), 1)
 
     def test_stop_casting(self):
+        now = [1000.0]
+        self.r.clock = lambda: now[0]
         self.connect()
         self.set_playlist()
         self.r.player_started()
         self.r.handle("cl", [status("cl", [], "p1", ui=True)])
+        self.r.check()
+        self.assertEqual(self.r.status, p.PLAYING)  # not at once: it may be back in a moment
+        now[0] += receiver.LEAVING_GRACE
+        self.r.check()
         self.assertEqual(self.notes[-1], ("disconnected", "Phone"))
         self.assertEqual(self.player.calls[-1], ("stop",))
         self.assertEqual(self.r.status, p.IDLE)
         self.assertIsNone(self.r.playlist.current)
+
+    def test_player_swiped_down_on_the_phone(self):
+        """What the YouTube app does then: goodbye, hello again 3 s later, and the same video sent again"""
+        now = [1000.0]
+        self.r.clock = lambda: now[0]
+        self.connect()
+        self.set_playlist(at="8")
+        self.r.player_started()
+        self.player.pos = 47.0
+        calls = len(self.player.calls)
+        self.r.handle("cl", [status("cl", [], "p1", ui=True)])
+        now[0] += 3
+        self.r.check()
+        self.r.handle("cl", [status("cl", [device("p1")], "p1")])
+        self.yt.sent = []
+        self.r.handle("cl", [p.Message("setPlaylist", {"listId": "RQnew", "videoId": "v1", "currentIndex": "0",
+                                                       "videoIds": "v1,v2,v3", "currentTime": "0"}, 9)])
+        now[0] += receiver.LEAVING_GRACE
+        self.r.check()
+        self.assertEqual(len(self.player.calls), calls)  # neither stopped nor started again
+        self.assertEqual(self.r.status, p.PLAYING)
+        self.assertEqual(self.notes, [("connected", "Phone")])  # nothing on the TV about it
+        self.assertEqual(self.yt.sent[0].name, "nowPlaying")
+        self.assertEqual(self.yt.sent[0].payload["currentTime"], 47.0)  # the phone learns where it is
 
     def test_music_takes_over(self):
         self.connect()
