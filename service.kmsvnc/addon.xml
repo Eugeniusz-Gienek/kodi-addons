@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<addon id="service.kmsvnc" name="VNC Server (kmsvnc)" version="1.0.1" provider-name="Eugeniusz-Gienek">
+<addon id="service.kmsvnc" name="VNC Server (kmsvnc)" version="1.0.2" provider-name="Eugeniusz-Gienek">
   <requires>
     <import addon="xbmc.python" version="3.0.0"/>
   </requires>
@@ -20,7 +20,8 @@ Beim ersten Start wird auf diesem Gerät ein Passwort erzeugt; Apps, die Kodi st
     <platform>linux</platform>
     <license>Apache-2.0 AND MIT</license>
     <source>https://github.com/Eugeniusz-Gienek/kodi-addons</source>
-    <news>1.0.1: the VNC mouse no longer shows up in Kodi as a game controller
+    <news>1.0.2: a VNC app opened again shows the screen as it is now, not as it was last time
+1.0.1: the VNC mouse no longer shows up in Kodi as a game controller
 1.0.0: first version, with kmsvnc's compressed updates (Tight JPEG, ZRLE), mouse mode and Intel capture</news>
     <assets>
       <icon>resources/icon.png</icon>
