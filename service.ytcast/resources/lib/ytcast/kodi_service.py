@@ -19,7 +19,7 @@ import xbmcvfs
 
 from . import protocol
 from .dial import DialServer
-from .kodi_player import START_TIMEOUT, KodiPlayer
+from .kodi_player import ENGINE, START_TIMEOUT, KodiPlayer
 from .lounge import Session
 from .receiver import Receiver
 from .ssdp import Ssdp
@@ -34,6 +34,7 @@ NO_YOUTUBE_NOTE_AFTER = 120
 QUESTION_FOR = 60  # seconds the TV's question about a stopped cast stays without an answer
 FAILURE_BOX_WAIT = 3
 PROGRESS_AFTER = 4  # a cast that takes longer to start gets the progress bar; a second try gets it at once
+ENGINE_EVERY = 6 * 3600  # how often yt-dlp (when it plays the casts) gets to look for a newer self
 
 
 class Settings(object):
@@ -43,6 +44,8 @@ class Settings(object):
         self.choice = addon.getSetting("player") or "auto"
         self.audio = addon.getSetting("audio") or "original"
         self.notify = _bool(addon, "notify", True)
+        self.quality = _int_text(addon, "quality", 1080)
+        self.av1 = _bool(addon, "av1", False)
         self.port = _int(addon, "port", 8098)
         self.detailed = _bool(addon, "detailed_log", False)
 
@@ -51,6 +54,13 @@ def _bool(addon, key, default):
     try:
         return addon.getSettingBool(key)
     except Exception:
+        return default
+
+
+def _int_text(addon, key, default):
+    try:
+        return int(addon.getSetting(key))
+    except (TypeError, ValueError):
         return default
 
 
@@ -94,7 +104,9 @@ class Service(object):
         self.player = KodiPlayer(lambda: self.settings.choice, self.cannot_play, self.log,
                                  lambda: self.settings.audio,
                                  os.path.join(xbmcvfs.translatePath("special://logpath"), "kodi.log"),
-                                 xbmcvfs.translatePath("special://profile/addon_data/plugin.video.youtube"))
+                                 xbmcvfs.translatePath("special://profile/addon_data/plugin.video.youtube"),
+                                 post=lambda kind, data: self.inbox.put((kind, None, data)),
+                                 quality=lambda: self.settings.quality, av1=lambda: self.settings.av1)
         self.receiver = None
         self.sessions = {}
         self.dial = None
@@ -103,9 +115,10 @@ class Service(object):
         self.told_no_youtube = False
         self.progress = None  # Kodi's small progress bar for a cast starting
         self.progress_for = None  # the start it's for
-        self.progress_second = None
         self.progress_message = None
+        self.progress_shown = None  # (second, message) last shown
         self.next_progress_message = None  # for the second try about to be asked for
+        self.engine_checked = 0  # when yt-dlp last got to get ready or newer
         self.uuid = self.store.get("uuid")
         if not self.uuid:
             self.uuid = str(uuid.uuid4())
@@ -151,6 +164,9 @@ class Service(object):
 
     def stop(self):
         self.close_progress()
+        if self.player.fetcher is not None:
+            self.player.fetcher.stop()
+            self.player.fetcher = None
         if self.ssdp:
             self.ssdp.stop()
             self.ssdp = None
@@ -232,29 +248,38 @@ class Service(object):
             self.inbox.put(("again", None, None))
 
     def update_progress(self, now):
-        """While a cast starts slowly, or is asked for again: Kodi shows only its spinner, which looks as if it
-        hung. Kodi's small progress bar says what's going on and counts down to when the receiver gives up."""
+        """While a cast starts slowly, is looked up with yt-dlp, or is asked for again: Kodi shows only its
+        spinner, which looks as if it hung. Kodi's small progress bar says what's going on: how far yt-dlp's first
+        fetch is, or a countdown to when the receiver gives up."""
         asked = self.player.asked_at
         if not asked:
             self.close_progress()
             return
-        if asked != self.progress_for:
-            self.progress_for = asked
-            self.progress_second = None
+        if self.player.attempt != self.progress_for:
+            self.progress_for = self.player.attempt
+            self.progress_shown = None
             self.progress_message = self.next_progress_message
             self.next_progress_message = None
         waited = max(0.0, now - asked)
+        setup = self.player.setup_progress()
+        looking = self.player.phase == "lookup"
         if not self.progress:
-            if waited < PROGRESS_AFTER and not self.progress_message:
+            if waited < PROGRESS_AFTER and not (self.progress_message or looking or setup is not None):
                 return
             self.progress = xbmcgui.DialogProgressBG()
             self.progress.create(ADDON.getAddonInfo("name"), self.progress_message or text(30115))
-        second = int(waited)
-        if second == self.progress_second:
+        if setup is not None:
+            percent = int(setup * 100) if setup >= 0 else 0
+            message = text(30120) + (" %d%%" % percent if setup >= 0 else "")
+        else:
+            second = int(waited)
+            base = self.progress_message or text(30119 if looking else 30115)
+            message = "%s %s" % (base, text(30116) % max(0, START_TIMEOUT - second))
+            percent = min(100, int(waited * 100 / START_TIMEOUT))
+        if (percent, message) == self.progress_shown:
             return
-        self.progress_second = second
-        message = "%s %s" % (self.progress_message or text(30115), text(30116) % max(0, START_TIMEOUT - second))
-        self.progress.update(min(100, int(waited * 100 / START_TIMEOUT)), message=message)
+        self.progress_shown = (percent, message)
+        self.progress.update(percent, message=message)
 
     def close_progress(self):
         if self.progress:
@@ -265,6 +290,7 @@ class Service(object):
             self.progress = None
         self.progress_for = None
         self.progress_message = None
+        self.progress_shown = None
 
     def close_failure_box(self):
         """Kodi's own "Playback failed" box, for the cast that didn't start: the TV says what happens instead"""
@@ -278,14 +304,36 @@ class Service(object):
             waited += 0.1
 
     def cannot_play(self, reason, addon_id):
-        if reason == "missing":
+        if reason == "missing" and addon_id == ENGINE:
+            self.offer_engine()
+        elif reason == "missing":
             title = xbmc.getInfoLabel("System.AddonTitle(%s)" % addon_id) or addon_id
             note(text(30106) % title, True)
         else:
             note(text(30105), True)
 
+    def offer_engine(self):
+        """yt-dlp is chosen but not installed: Kodi offers to install its add-on (from this repository)"""
+        self.log("yt-dlp is chosen but its add-on isn't installed: offering it")
+        xbmc.executebuiltin("InstallAddon(%s)" % ENGINE)
+
+    def engine_news(self, data):
+        if data.get("ready"):
+            self.log("yt-dlp is ready (%s)" % data.get("runtime"))
+            if data.get("first"):
+                note(text(30121), seconds=10)
+        else:
+            self.log("yt-dlp can't get ready: %s" % data.get("error"))
+            note(text(30122) % text(30123 if data.get("kind") == "unsupported" else 30124), True)
+
     def handle(self, event):
         kind, theme, data = event
+        if kind == "looked_up":
+            self.player.looked_up(data)
+            return
+        if kind == "engine":
+            self.engine_news(data)
+            return
         if not self.receiver:
             return
         if kind == "messages":
@@ -305,6 +353,10 @@ class Service(object):
         self.settings_changed = False
         old = self.settings
         self.settings = Settings()
+        if self.settings.choice != old.choice:
+            if self.settings.choice == "ytdlp" and not self.player.engine_wanted():
+                self.offer_engine()
+            self.engine_checked = 0  # gets ready at the next tick
         if (old.name, old.port) != (self.settings.name, self.settings.port):
             self.log("name or port changed, starting again")
             self.stop()
@@ -330,6 +382,9 @@ class Service(object):
                 self.update_progress(now)
                 if now - last_tick >= TICK:
                     last_tick = now
+                    if now - self.engine_checked >= ENGINE_EVERY and self.player.engine_wanted():
+                        self.engine_checked = now
+                        self.player.prepare_engine()
                     if self.receiver:
                         self.receiver.tick()
                     if self.lost_since and not self.told_no_youtube and now - self.lost_since > NO_YOUTUBE_NOTE_AFTER:

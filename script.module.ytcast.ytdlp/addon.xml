@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<addon id="script.module.ytcast.ytdlp" name="yt-dlp for YouTube Cast Receiver" version="0.1.0" provider-name="Eugeniusz-Gienek">
+  <requires>
+    <import addon="xbmc.python" version="3.0.0"/>
+  </requires>
+  <extension point="xbmc.python.module" library="lib"/>
+  <extension point="xbmc.addon.metadata">
+    <summary lang="en_GB">Plays casts through yt-dlp instead of a YouTube add-on</summary>
+    <summary lang="pl_PL">Odtwarza przesłane filmy przez yt-dlp zamiast dodatku YouTube</summary>
+    <summary lang="de_DE">Spielt Gestreamtes über yt-dlp statt über ein YouTube-Add-on ab</summary>
+    <summary lang="uk_UA">Відтворює трансляції через yt-dlp замість доповнення YouTube</summary>
+    <description lang="en_GB">With this installed, YouTube Cast Receiver can look cast videos up with yt-dlp, the downloader that keeps up with YouTube's changes, and play them in up to the quality chosen in its settings.
+On first use it fetches yt-dlp and Deno, the JavaScript runtime yt-dlp needs for YouTube (about 100 MB), from their releases on GitHub, and keeps both up to date by itself. Where Deno has no build, it uses QuickJS, which is slower. Not for Android, which doesn't let add-ons run programs they download.</description>
+    <description lang="pl_PL">Gdy jest zainstalowany, YouTube Cast Receiver może wyszukiwać przesłane filmy przez yt-dlp, program do pobierania nadążający za zmianami w YouTube, i odtwarzać je w jakości do tej wybranej w ustawieniach.
+Przy pierwszym użyciu pobiera yt-dlp i Deno, środowisko JavaScript potrzebne yt-dlp dla YouTube (około 100 MB), z ich wydań na GitHubie, i sam utrzymuje oba w aktualnej wersji. Tam, gdzie Deno nie ma wersji, używa wolniejszego QuickJS. Nie dla Androida, który nie pozwala dodatkom uruchamiać pobranych programów.</description>
+    <description lang="de_DE">Damit kann YouTube Cast Receiver gestreamte Videos mit yt-dlp nachschlagen, dem Downloader, der mit YouTubes Änderungen Schritt hält, und sie bis zu der in seinen Einstellungen gewählten Qualität abspielen.
+Beim ersten Mal lädt es yt-dlp und Deno, die JavaScript-Laufzeit, die yt-dlp für YouTube braucht (etwa 100 MB), aus deren Releases auf GitHub und hält beide selbst aktuell. Wo es kein Deno gibt, nimmt es das langsamere QuickJS. Nicht für Android, das Add-ons keine heruntergeladenen Programme ausführen lässt.</description>
+    <description lang="uk_UA">Коли його встановлено, YouTube Cast Receiver може шукати трансльовані відео через yt-dlp, завантажувач, що встигає за змінами YouTube, і відтворювати їх у якості до вибраної в налаштуваннях.
+Під час першого використання завантажує yt-dlp і Deno, середовище JavaScript, потрібне yt-dlp для YouTube (близько 100 МБ), з їхніх випусків на GitHub і сам підтримує обидва в актуальній версії. Де Deno немає, використовує повільніший QuickJS. Не для Android, який не дозволяє доповненням запускати завантажені програми.</description>
+    <platform>all</platform>
+    <license>MIT</license>
+    <source>https://github.com/Eugeniusz-Gienek/kodi-addons</source>
+    <news>0.1.0: first version, for trying out</news>
+    <assets>
+      <icon>resources/icon.png</icon>
+    </assets>
+  </extension>
+</addon>

@@ -21,6 +21,7 @@
               <option label="30003">auto</option>
               <option label="30004">youtube</option>
               <option label="30005">tubed</option>
+              <option label="30023">ytdlp</option>
             </options>
           </constraints>
           <control type="spinner" format="string"/>
@@ -39,6 +40,26 @@
         <setting id="notify" type="boolean" label="30006" help="30016">
           <level>0</level>
           <default>true</default>
+          <control type="toggle"/>
+        </setting>
+      </group>
+      <group id="3" label="30023">
+        <setting id="quality" type="string" label="30025" help="30027">
+          <level>0</level>
+          <default>1080</default>
+          <constraints>
+            <options>
+              <option label="30031">720</option>
+              <option label="30032">1080</option>
+              <option label="30033">1440</option>
+              <option label="30034">2160</option>
+            </options>
+          </constraints>
+          <control type="spinner" format="string"/>
+        </setting>
+        <setting id="av1" type="boolean" label="30026" help="30028">
+          <level>0</level>
+          <default>false</default>
           <control type="toggle"/>
         </setting>
       </group>

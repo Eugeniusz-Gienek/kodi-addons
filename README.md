@@ -44,7 +44,9 @@ While it runs, what's needed to connect is on Kodi's home window, readable with 
 Kodi shows up in the cast list of the YouTube and YouTube Music apps on phones and tablets in your network, like a
 TV does. Pick it, and what you play is played on Kodi; the app stays the remote: pause, seeking, volume, next and
 previous in the queue. Kodi plays it with the [YouTube add-on](https://github.com/anxdpanic/plugin.video.youtube) or
-[Tubed](https://github.com/anxdpanic/plugin.video.tubed), whichever is installed (or the one picked in the settings).
+[Tubed](https://github.com/anxdpanic/plugin.video.tubed), whichever is installed, or with
+[yt-dlp](https://github.com/yt-dlp/yt-dlp) when *yt-dlp for YouTube Cast Receiver* (below) is installed too (or the one
+picked in the settings).
 
 How it works: Kodi answers the app's search on the network (SSDP and DIAL), takes the pairing code the app sends
 and registers with YouTube's lounge servers as a screen, the way smart TVs do. It's based on
@@ -72,6 +74,26 @@ MIT licensed, as is this add-on).
 
 Settings → *Detailed log* writes every step to Kodi's log, for when something doesn't work.
 
+### yt-dlp for YouTube Cast Receiver
+
+An add-on of its own (`script.module.ytcast.ytdlp`), for when the YouTube add-on can't get the whole video: YouTube
+refuses it more than a minute in for clients that aren't signed in its own way. With it installed, the receiver
+looks the cast video up with yt-dlp, which keeps up with YouTube's changes, and plays it from a DASH manifest through
+InputStream Adaptive. Choosing *yt-dlp* under *Play with* without it installed offers to install it; *Automatic* uses
+it first once it's there.
+
+- on first use it fetches yt-dlp and Deno, the JavaScript runtime yt-dlp needs for YouTube's player script (about
+  100 MB), from their GitHub releases, checks them against the checksums published beside them, and keeps both up to
+  date by itself (yt-dlp is looked at every 6 hours, Deno monthly): no release of this add-on is needed when YouTube
+  changes something
+- where Deno has no build (32-bit ARM, for one) it takes QuickJS ([quickjs-ng](https://github.com/quickjs-ng/quickjs)),
+  which works but takes several times longer; Android isn't possible, as it doesn't let add-ons run downloaded programs
+- the video in up to the quality picked in the receiver's settings (1080p unless changed), VP9 or H.264, which most
+  devices decode in hardware; AV1 only where allowed there; the sound in the video's original language
+- a cast takes some seconds to look up (on a Chromebox with a Celeron, about 7); while one plays, the next in the
+  queue is looked up, so it starts right away
+- yt-dlp only looks the video up and gets nothing to YouTube's history; no account is used
+
 ## Installing the repository
 
 1. In Kodi: Settings → System → Add-ons → turn on *Unknown sources*.
@@ -85,8 +107,11 @@ Updates then come in like for any other add-on.
 
 CI builds kmsvnc statically for each CPU from the commit in `KMSVNC_REF`, puts the binaries into the add-on and
 publishes the repository to GitHub Pages. `tools/build_repo.py` does the zipping, `addons.xml` and checksums;
-`python3 -m unittest discover -s tests` runs the tests.
+`python3 -m unittest discover -s tests` runs the tests. yt-dlp, Deno and QuickJS aren't in the repository or the
+zips: yt-dlp for YouTube Cast Receiver fetches them on the device.
 
 ## License
 
-The add-ons: Apache License 2.0. kmsvnc: MIT (`service.kmsvnc/bin/LICENSE.kmsvnc`).
+The add-ons: Apache License 2.0; YouTube Cast Receiver and yt-dlp for YouTube Cast Receiver: MIT. kmsvnc: MIT
+(`service.kmsvnc/bin/LICENSE.kmsvnc`). Fetched on the device, not part of this repository: yt-dlp (Unlicense), Deno
+(MIT), QuickJS (MIT).

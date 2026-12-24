@@ -68,7 +68,7 @@ jobs:
       - name: Tests
         run: python3 -m unittest discover -s tests -v
       - name: Site
-        run: python3 tools/build_repo.py site service.kmsvnc service.ytcast repository.eugeniusz-gienek
+        run: python3 tools/build_repo.py site service.kmsvnc service.ytcast script.module.ytcast.ytdlp repository.eugeniusz-gienek
       - uses: actions/upload-artifact@v4
         with:
           name: zips

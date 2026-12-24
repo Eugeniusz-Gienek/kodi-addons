@@ -1,20 +1,31 @@
 # Copyright 2026 Eugeniusz-Gienek
 # Licensed under the MIT License, see LICENSE.txt
-"""Kodi's side: plays through the YouTube add-on or Tubed, and tells the receiver what Kodi's player does.
+"""Kodi's side: plays through the YouTube add-on, Tubed or yt-dlp, and tells the receiver what Kodi's player does.
 
-The play links are the ones TubeCast (enen92, MIT License) uses. Every callback here runs on the service's own
-thread, as Kodi delivers them while the service waits in waitForAbort, so the receiver needs no locks.
+The play links for the add-ons are the ones TubeCast (enen92, MIT License) uses. With yt-dlp (its own add-on,
+script.module.ytcast.ytdlp), the video is looked up on a thread of the fetcher's, and played from the DASH manifest
+it writes, through InputStream Adaptive. Every callback here runs on the service's own thread, as Kodi delivers them
+while the service waits in waitForAbort, and so do the lookup results (through the service's inbox), so the
+receiver needs no locks.
 """
 
 import json
+import os
+import sys
 import time
 
 import xbmc
+import xbmcaddon
+import xbmcgui
+import xbmcvfs
 
 from . import account, audio, watch
+from .fetcher import Fetcher
 
 YOUTUBE = "plugin.video.youtube"
 TUBED = "plugin.video.tubed"
+ENGINE = "script.module.ytcast.ytdlp"
+ADAPTIVE = "inputstream.adaptive"
 START_TIMEOUT = 60
 
 
@@ -71,7 +82,7 @@ class KodiPlayer(xbmc.Player):
     the TV why a cast can't play ("none" when neither is installed, "missing" when the chosen one isn't)."""
 
     def __init__(self, choice, cannot_play, log, audio_choice=lambda: "original", log_file=None,
-                 youtube_data=None):
+                 youtube_data=None, post=None, quality=lambda: 1080, av1=lambda: False):
         xbmc.Player.__init__(self)
         self.choice = choice
         self.audio_choice = audio_choice
@@ -79,8 +90,17 @@ class KodiPlayer(xbmc.Player):
         self.log = log
         self.receiver = None
         self.ours = False  # what plays is a cast
-        self.asked_at = None  # when a cast was asked to play and hasn't started yet
+        self.asked_at = None  # when a cast was asked to play (or its lookup came back) and hasn't started yet
+        self.attempt = 0  # counts the casts asked for, so a lookup coming back late is known as such
+        self.phase = None  # "lookup" while yt-dlp looks the cast up
         self.playing_with = None  # the add-on that plays the cast
+        self.post = post or (lambda kind, data: None)
+        self.quality = quality
+        self.av1 = av1
+        self.fetcher = None
+        self.engine_made = None
+        self.again = False
+        self.position_asked = 0
         self.watch = watch.StreamWatch(watch.LogTail(log_file))  # Kodi's log, for a stream that broke
         self.youtube_data = youtube_data  # the YouTube add-on's data folder, for whether it's signed in
 
@@ -92,10 +112,89 @@ class KodiPlayer(xbmc.Player):
             return YOUTUBE if has_addon(YOUTUBE) else None
         if choice == "tubed":
             return TUBED if has_addon(TUBED) else None
-        for addon_id in (YOUTUBE, TUBED):
+        if choice == "ytdlp":
+            return ENGINE if has_addon(ENGINE) else None
+        for addon_id in (ENGINE, YOUTUBE, TUBED):  # yt-dlp first: installed only by choice
             if has_addon(addon_id):
                 return addon_id
         return None
+
+    # yt-dlp
+
+    def engine(self):
+        """The yt-dlp engine, from its add-on"""
+        if self.engine_made is None:
+            path = xbmcvfs.translatePath(xbmcaddon.Addon(ENGINE).getAddonInfo("path"))
+            lib = os.path.join(path, "lib")
+            if lib not in sys.path:
+                sys.path.insert(0, lib)
+            import ytcast_ytdlp
+            data = xbmcvfs.translatePath("special://profile/addon_data/%s" % ENGINE)
+            self.engine_made = ytcast_ytdlp.Engine(
+                data, log=lambda message: self.log(message),
+                android=bool(xbmc.getCondVisibility("System.Platform.Android")))
+        return self.engine_made
+
+    def fetch(self):
+        if self.fetcher is None:
+            self.fetcher = Fetcher(self.engine, self.post, self.log)
+        return self.fetcher
+
+    def engine_wanted(self):
+        return self.choice() in ("auto", "ytdlp") and has_addon(ENGINE)
+
+    def prepare_engine(self):
+        """Gets yt-dlp ready (or newer) ahead of the casts"""
+        if self.engine_wanted():
+            self.fetch().prepare()
+
+    def setup_progress(self):
+        """How far yt-dlp's first fetch is, while a cast waits for it; None otherwise"""
+        if self.phase == "lookup" and self.fetcher is not None:
+            return self.fetcher.setup
+        return None
+
+    def look_ahead(self, video_id):
+        """The next video in the queue, looked up while this one plays"""
+        if self.playing_with == ENGINE and video_id:
+            self.fetch().look_ahead(video_id, self.quality(), self.av1())
+
+    def looked_up(self, data):
+        """yt-dlp's answer for the cast asked for (on Kodi's thread): play it, or the start failed"""
+        if data.get("attempt") != self.attempt or not self.asked_at or self.phase != "lookup":
+            return  # an answer for a cast no longer asked for
+        self.phase = None
+        if "error" in data or not has_addon(ADAPTIVE):
+            self.log("yt-dlp couldn't look %s up: %s" % (data.get("video_id"),
+                                                         data.get("error") or "InputStream Adaptive is missing"))
+            self.asked_at = None
+            self.ours = False
+            if self.receiver:
+                self.receiver.player_failed(retry=True)
+            return
+        result = data["result"]
+        self.log("yt-dlp found %s%s" % (data.get("video_id"), " (looked up ahead)" if data.get("ahead") else ""), True)
+        item = xbmcgui.ListItem(path=result["path"])
+        item.setMimeType(result["mimetype"])
+        item.setContentLookup(False)
+        item.setProperty("inputstream", ADAPTIVE)
+        if result.get("headers"):
+            item.setProperty("inputstream.adaptive.stream_headers", result["headers"])
+            item.setProperty("inputstream.adaptive.manifest_headers", result["headers"])
+        if self.position_asked > 0 and not result.get("live"):
+            item.setProperty("StartOffset", str(self.position_asked))
+        try:
+            tag = item.getVideoInfoTag()
+            tag.setTitle(result.get("title") or "")
+            if result.get("artist"):
+                tag.setArtists([result["artist"]])
+        except AttributeError:
+            item.setInfo("video", {"title": result.get("title") or ""})
+        if result.get("thumbnail"):
+            item.setArt({"thumb": result["thumbnail"], "icon": result["thumbnail"]})
+        self.asked_at = time.time()  # Kodi gets its own minute to open it
+        self.watch.start(result["path"], self.again)
+        xbmc.Player.play(self, result["path"], item)
 
     def play(self, video_id, position, theme, again=False):
         addon_id = self.addon()
@@ -104,15 +203,25 @@ class KodiPlayer(xbmc.Player):
             self.cannot_play("missing" if choice in ("youtube", "tubed") else "none",
                              TUBED if choice == "tubed" else YOUTUBE)
             raise RuntimeError("no add-on to play with")
-        url = play_url(addon_id, video_id, int(position or 0))
-        self.log("asking %s to play %s" % (addon_id, video_id), True)
+        self.attempt += 1
         self.asked_at = time.time()
         self.ours = True
         self.playing_with = addon_id
-        self.watch.start(url, again)
         if again and self.isPlaying():
-            # The broken picture goes now, not once the add-on has found the video again
+            # The broken picture goes now, not once the video is found again
             xbmc.Player.stop(self)
+        if addon_id == ENGINE:
+            self.phase = "lookup"
+            self.watch.stop()
+            self.again = again
+            self.position_asked = int(position or 0)
+            self.log("looking %s up with yt-dlp" % video_id, True)
+            self.fetch().look_up(self.attempt, video_id, self.quality(), self.av1())
+            return
+        self.phase = None
+        url = play_url(addon_id, video_id, int(position or 0))
+        self.log("asking %s to play %s" % (addon_id, video_id), True)
+        self.watch.start(url, again)
         xbmc.Player.play(self, url)
 
     def pause(self):
@@ -127,6 +236,7 @@ class KodiPlayer(xbmc.Player):
         was_ours = self.ours
         self.ours = False
         self.asked_at = None
+        self.phase = None
         self.watch.stop()
         if was_ours and self.isPlaying():
             xbmc.Player.stop(self)
@@ -180,8 +290,8 @@ class KodiPlayer(xbmc.Player):
             self.log("audio track %s: %s" % (track_id, stream.get("name") or stream.get("language")))
 
     def start_failed(self):
-        if not self.asked_at:
-            return False
+        if not self.asked_at or self.phase == "lookup":
+            return False  # (Kodi's log is read from when Kodi is asked to play what yt-dlp found)
         try:
             self.watch.poll()
         except Exception as e:
@@ -216,9 +326,13 @@ class KodiPlayer(xbmc.Player):
 
     def check(self):
         """Called every second: a cast asked to play that never started"""
+        if self.asked_at and self.setup_progress() is not None:
+            self.asked_at = time.time()  # yt-dlp's first fetch (about 100 MB) takes what it takes
+            return
         if self.asked_at and time.time() - self.asked_at > START_TIMEOUT:
             self.log("the video didn't start within %d s" % START_TIMEOUT)
             self.asked_at = None
+            self.phase = None
             self.ours = False
             if self.receiver:
                 self.receiver.player_failed()
@@ -273,6 +387,7 @@ class KodiPlayer(xbmc.Player):
     def onPlayBackError(self):
         if self.asked_at:
             self.asked_at = None
+            self.phase = None
             self.ours = False
             if self.receiver:
                 self.receiver.player_failed(retry=True)

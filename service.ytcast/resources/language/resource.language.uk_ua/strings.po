@@ -52,8 +52,8 @@ msgid "Leave it empty to use Kodi's device name (Settings → Services → Gener
 msgstr "Залиште порожнім, щоб використати назву пристрою Kodi (Налаштування → Служби → Загальні → Назва пристрою)."
 
 msgctxt "#30012"
-msgid "Which add-on plays what's cast. Automatic: the YouTube add-on when it's installed, otherwise Tubed."
-msgstr "Яке доповнення відтворює трансльоване. Автоматично: доповнення YouTube, якщо воно встановлене, інакше Tubed."
+msgid "Which add-on plays what's cast. Automatic: yt-dlp when its add-on is installed, otherwise the YouTube add-on, otherwise Tubed."
+msgstr "Яке доповнення відтворює трансляції. Автоматично: yt-dlp, коли його доповнення встановлено, інакше доповнення YouTube, інакше Tubed."
 
 msgctxt "#30016"
 msgid "Shows who started or stopped casting to Kodi."
@@ -158,3 +158,63 @@ msgstr "Спробувати ще раз"
 msgctxt "#30118"
 msgid "Close"
 msgstr "Закрити"
+
+msgctxt "#30023"
+msgid "yt-dlp"
+msgstr "yt-dlp"
+
+msgctxt "#30025"
+msgid "Highest quality"
+msgstr "Найвища якість"
+
+msgctxt "#30026"
+msgid "Allow AV1"
+msgstr "Дозволити AV1"
+
+msgctxt "#30027"
+msgid "yt-dlp asks YouTube for the video in at most this quality. More than the screen shows only costs bandwidth."
+msgstr "yt-dlp просить у YouTube відео щонайбільше в цій якості. Більше, ніж показує екран, лише витрачає трафік."
+
+msgctxt "#30028"
+msgid "Only for devices that decode AV1 in hardware; on others the picture stutters or breaks up. Without it, VP9 or H.264."
+msgstr "Лише для пристроїв, що декодують AV1 апаратно; на інших зображення смикається або розсипається. Без цього VP9 або H.264."
+
+msgctxt "#30031"
+msgid "720p"
+msgstr "720p"
+
+msgctxt "#30032"
+msgid "1080p"
+msgstr "1080p"
+
+msgctxt "#30033"
+msgid "1440p"
+msgstr "1440p"
+
+msgctxt "#30034"
+msgid "2160p (4K)"
+msgstr "2160p (4K)"
+
+msgctxt "#30119"
+msgid "Looking the video up on YouTube…"
+msgstr "Пошук відео на YouTube…"
+
+msgctxt "#30120"
+msgid "Getting yt-dlp ready, first time only…"
+msgstr "Підготовка yt-dlp, лише першого разу…"
+
+msgctxt "#30121"
+msgid "yt-dlp is ready: casts play through it now"
+msgstr "yt-dlp готовий: трансляції тепер відтворюються через нього"
+
+msgctxt "#30122"
+msgid "yt-dlp can't get ready: %s"
+msgstr "yt-dlp не може підготуватися: %s"
+
+msgctxt "#30123"
+msgid "this system can't run it"
+msgstr "ця система не може його запустити"
+
+msgctxt "#30124"
+msgid "the download failed, it tries again later"
+msgstr "завантаження не вдалося, наступна спроба пізніше"

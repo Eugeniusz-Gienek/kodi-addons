@@ -52,7 +52,7 @@ msgid "Leave it empty to use Kodi's device name (Settings → Services → Gener
 msgstr ""
 
 msgctxt "#30012"
-msgid "Which add-on plays what's cast. Automatic: the YouTube add-on when it's installed, otherwise Tubed."
+msgid "Which add-on plays what's cast. Automatic: yt-dlp when its add-on is installed, otherwise the YouTube add-on, otherwise Tubed."
 msgstr ""
 
 msgctxt "#30016"
@@ -157,4 +157,64 @@ msgstr ""
 
 msgctxt "#30118"
 msgid "Close"
+msgstr ""
+
+msgctxt "#30023"
+msgid "yt-dlp"
+msgstr ""
+
+msgctxt "#30025"
+msgid "Highest quality"
+msgstr ""
+
+msgctxt "#30026"
+msgid "Allow AV1"
+msgstr ""
+
+msgctxt "#30027"
+msgid "yt-dlp asks YouTube for the video in at most this quality. More than the screen shows only costs bandwidth."
+msgstr ""
+
+msgctxt "#30028"
+msgid "Only for devices that decode AV1 in hardware; on others the picture stutters or breaks up. Without it, VP9 or H.264."
+msgstr ""
+
+msgctxt "#30031"
+msgid "720p"
+msgstr ""
+
+msgctxt "#30032"
+msgid "1080p"
+msgstr ""
+
+msgctxt "#30033"
+msgid "1440p"
+msgstr ""
+
+msgctxt "#30034"
+msgid "2160p (4K)"
+msgstr ""
+
+msgctxt "#30119"
+msgid "Looking the video up on YouTube…"
+msgstr ""
+
+msgctxt "#30120"
+msgid "Getting yt-dlp ready, first time only…"
+msgstr ""
+
+msgctxt "#30121"
+msgid "yt-dlp is ready: casts play through it now"
+msgstr ""
+
+msgctxt "#30122"
+msgid "yt-dlp can't get ready: %s"
+msgstr ""
+
+msgctxt "#30123"
+msgid "this system can't run it"
+msgstr ""
+
+msgctxt "#30124"
+msgid "the download failed, it tries again later"
 msgstr ""

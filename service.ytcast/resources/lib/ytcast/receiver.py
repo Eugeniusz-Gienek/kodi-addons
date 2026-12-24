@@ -58,6 +58,9 @@ class Player(object):
         """Whether the video asked for failed to start; asked about every second while it starts"""
         return False
 
+    def look_ahead(self, video_id):
+        """The next video in the queue, for a player that can get it ready while this one plays"""
+
 
 class Playlist(object):
     def __init__(self):
@@ -538,6 +541,8 @@ class Receiver(object):
         """Our video plays"""
         if self.status in (p.LOADING, p.STOPPED, p.PAUSED):
             self._set_status(p.PLAYING)
+            if self.playlist.has_next:
+                self.player.look_ahead(self.playlist.video_ids[self.playlist.current["index"] + 1])
 
     def player_failed(self, retry=False):
         """retry: Kodi says it couldn't play it (not just a start that never came), worth a second try"""

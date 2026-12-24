@@ -45,6 +45,12 @@ class Kodi(object):
         self.custom_answer = 1  # Sign in (1), Not now (0), Try again (2)
         self.builtins = []
         self.failure_box = False  # Kodi's "Playback failed"
+        self.items = []  # what Kodi was asked to play with a ListItem: (path, item)
+        self.engine_ready = False
+        self.engine_fail = set()
+        self.lookups = []
+        self.lookup_gate = threading.Event()
+        self.lookup_gate.set()
         self.progress = []  # what Kodi's small progress bar showed: (percent, message), None when closed
 
     def modules(self):
@@ -62,8 +68,10 @@ class Kodi(object):
                 return kodi.abort
 
         class Player(object):
-            def play(self, item):
+            def play(self, item, listitem=None):
                 kodi.played.append(item)
+                if listitem is not None:
+                    kodi.items.append((item, listitem))
                 kodi.playing = True
 
             def stop(self):
@@ -88,9 +96,8 @@ class Kodi(object):
         def cond(text):
             if text == "Window.IsActive(okdialog)":
                 return kodi.failure_box
-            for addon in ("plugin.video.youtube", "plugin.video.tubed"):
-                if addon in text:
-                    return addon in kodi.addons
+            if text.startswith(("System.HasAddon(", "System.AddonIsEnabled(")):
+                return text.split("(", 1)[1].rstrip(")") in kodi.addons
             return False
 
         def rpc(request):
@@ -128,7 +135,12 @@ class Kodi(object):
         xbmcaddon = types.ModuleType("xbmcaddon")
 
         class Addon(object):
+            def __init__(self, addon_id=None):
+                self.addon_id = addon_id
+
             def getAddonInfo(self, key):
+                if self.addon_id == "script.module.ytcast.ytdlp":
+                    return {"path": os.path.join(kodi.data, "engine-addon")}[key]
                 return {"id": "service.ytcast", "path": ADDON, "profile": kodi.data, "name": "YouTube Cast Receiver",
                         "icon": "icon.png"}[key]
 
@@ -173,11 +185,76 @@ class Kodi(object):
                 kodi.progress.append(None)
 
         xbmcgui.DialogProgressBG = DialogProgressBG
+
+        class InfoTag(object):
+            def __init__(self):
+                self.values = {}
+
+            def setTitle(self, title):
+                self.values["title"] = title
+
+            def setArtists(self, artists):
+                self.values["artists"] = artists
+
+        class ListItem(object):
+            def __init__(self, label="", label2="", path="", offscreen=False):
+                self.path = path
+                self.properties = {}
+                self.tag = InfoTag()
+                self.art = {}
+                self.mimetype = None
+                self.lookup = True
+
+            def setMimeType(self, mimetype):
+                self.mimetype = mimetype
+
+            def setContentLookup(self, value):
+                self.lookup = value
+
+            def setProperty(self, key, value):
+                self.properties[key] = value
+
+            def getVideoInfoTag(self):
+                return self.tag
+
+            def setArt(self, art):
+                self.art.update(art)
+
+        xbmcgui.ListItem = ListItem
         xbmcvfs = types.ModuleType("xbmcvfs")
         places = {"special://logpath": kodi.data,
                   "special://profile/addon_data/plugin.video.youtube": os.path.join(kodi.data, "youtube")}
         xbmcvfs.translatePath = lambda path: places.get(path, path)
-        return {"xbmc": xbmc, "xbmcaddon": xbmcaddon, "xbmcgui": xbmcgui, "xbmcvfs": xbmcvfs}
+        engine = types.ModuleType("ytcast_ytdlp")
+
+        class Engine(object):
+            """A stand-in for yt-dlp for YouTube Cast Receiver"""
+
+            def __init__(self, data_dir, log=None, android=False):
+                self.prepared = 0
+
+            def ready(self):
+                return kodi.engine_ready
+
+            def runtime(self):
+                return "deno"
+
+            def prepare(self, status=None):
+                self.prepared += 1
+                kodi.engine_ready = True
+
+            def lookup(self, video_id, quality, av1):
+                kodi.lookups.append((video_id, quality, av1))
+                kodi.lookup_gate.wait(5)
+                if video_id in kodi.engine_fail:
+                    raise Exception("[youtube] %s: Video unavailable" % video_id)
+                return {"path": "/manifests/%s.mpd" % video_id, "mimetype": "application/dash+xml",
+                        "headers": "User-Agent=Mozilla%2F5.0", "title": "Dark Christmas", "artist": "TARJA",
+                        "thumbnail": "https://i.ytimg.com/x.jpg", "duration": 281, "live": False}
+
+        engine.Engine = Engine
+        return {"xbmc": xbmc, "xbmcaddon": xbmcaddon, "xbmcgui": xbmcgui, "xbmcvfs": xbmcvfs,
+                "ytcast_ytdlp": engine}
 
 
 class ServiceTest(unittest.TestCase):
@@ -185,7 +262,7 @@ class ServiceTest(unittest.TestCase):
         self.yt = FakeYouTube()
         self.tmp = tempfile.mkdtemp()
         self.kodi = Kodi(self.tmp)
-        self.saved = {k: sys.modules.get(k) for k in ("xbmc", "xbmcaddon", "xbmcgui", "xbmcvfs")}
+        self.saved = {k: sys.modules.get(k) for k in ("xbmc", "xbmcaddon", "xbmcgui", "xbmcvfs", "ytcast_ytdlp")}
         sys.modules.update(self.kodi.modules())
         from ytcast import protocol, kodi_player, kodi_service
         self.protocol = protocol
@@ -429,6 +506,81 @@ class ServiceTest(unittest.TestCase):
         self.assertTrue(18 <= percent <= 22, percent)
         self.service.player.onAVStarted()
         self.assertTrue(wait_for(lambda: k.progress[-1] is None))
+
+    def connect_and_cast(self, video_ids, at="0"):
+        k, yt = self.kodi, self.yt
+        self.assertTrue(wait_for(lambda: self.service.receiver is not None and
+                                 all(s.connected for s in self.service.sessions.values()), 10))
+        payload = {"devices": json.dumps([device("p1", "Pixel")]),
+                   "connectionEventDetails": json.dumps({"deviceId": "p1", "ui": "true"})}
+        self.service.receiver.launch("cl")
+        body = json.dumps([[3, ["loungeStatus", payload]], [4, ["setPlaylist", {
+            "listId": "L1", "videoId": video_ids[0], "currentIndex": "0", "videoIds": ",".join(video_ids),
+            "currentTime": at}]]])
+        yt.push("%d\n%s\n" % (len(body), body))
+
+    def test_ytdlp(self):
+        """Played through yt-dlp: looked up on its own thread (the progress bar says so), played from the
+        manifest through InputStream Adaptive, from where the phone asked; the next video looked up ahead"""
+        k, yt = self.kodi, self.yt
+        k.settings["player"] = "ytdlp"
+        k.addons = {"script.module.ytcast.ytdlp", "inputstream.adaptive", "plugin.video.youtube"}
+        self.service.player.prepare_engine()  # as the service's tick does
+        self.assertTrue(wait_for(lambda: any("#30121" in n for n in k.notes)))  # ready, the first time
+        k.lookup_gate.clear()
+        self.connect_and_cast(["dlrQFzLneY4", "aaaaaaaaaaa"], at="12")
+        self.assertTrue(wait_for(lambda: k.lookups))
+        self.assertEqual(k.lookups[0], ("dlrQFzLneY4", 1080, False))
+        self.assertTrue(wait_for(lambda: any(x and "#30119" in x[1] for x in k.progress)))  # looking it up
+        self.assertTrue(wait_for(lambda: any(f.get("req0_state") == "3" for q, f in yt.sent)))  # loading
+        self.assertEqual(k.items, [])
+        k.lookup_gate.set()
+        self.assertTrue(wait_for(lambda: k.items))
+        path, item = k.items[0]
+        self.assertEqual(path, "/manifests/dlrQFzLneY4.mpd")
+        self.assertEqual(item.mimetype, "application/dash+xml")
+        self.assertFalse(item.lookup)
+        self.assertEqual(item.properties["inputstream"], "inputstream.adaptive")
+        self.assertEqual(item.properties["inputstream.adaptive.stream_headers"], "User-Agent=Mozilla%2F5.0")
+        self.assertEqual(item.properties["StartOffset"], "12")
+        self.assertEqual(item.tag.values, {"title": "Dark Christmas", "artists": ["TARJA"]})
+        self.assertEqual(item.art["thumb"], "https://i.ytimg.com/x.jpg")
+        self.assertNotIn("plugin://", " ".join(k.played))  # not through the YouTube add-on
+        self.service.player.onAVStarted()
+        self.assertTrue(wait_for(lambda: k.progress and k.progress[-1] is None))
+        self.assertTrue(wait_for(lambda: any(f.get("req0_state") == "1" for q, f in yt.sent)))  # playing
+        self.assertTrue(wait_for(lambda: ("aaaaaaaaaaa", 1080, False) in k.lookups))  # the next one, ahead
+        self.service.player.onPlayBackEnded()
+        self.assertTrue(wait_for(lambda: len(k.items) == 2))
+        self.assertEqual(k.items[1][0], "/manifests/aaaaaaaaaaa.mpd")
+        self.assertEqual(len(k.lookups), 2)  # played from the lookup made ahead of time
+        self.assertNotIn("StartOffset", k.items[1][1].properties)
+        self.assertFalse(any("Traceback" in line for line in k.log), k.log)
+
+    def test_ytdlp_cant_get_it(self):
+        """yt-dlp can't get the video: a second try, then the TV says so (no sign-in for yt-dlp)"""
+        k = self.kodi
+        k.settings["player"] = "ytdlp"
+        k.addons = {"script.module.ytcast.ytdlp", "inputstream.adaptive"}
+        k.engine_ready = True
+        k.engine_fail = {"dlrQFzLneY4"}
+        k.answer = False
+        self.connect_and_cast(["dlrQFzLneY4"])
+        self.assertTrue(wait_for(lambda: k.questions))
+        self.assertEqual(len(k.lookups), 2)
+        message, yes, no, again = k.questions[0]
+        self.assertIn("#30114", message)
+        self.assertEqual((yes[:6], no[:6], again), ("#30117", "#30118", None))
+        self.assertTrue(wait_for(lambda: any(f.get("req0_state") == "4" for q, f in self.yt.sent)))  # stopped
+        self.assertEqual(k.items, [])
+
+    def test_ytdlp_not_installed(self):
+        """yt-dlp chosen in the settings without its add-on: Kodi offers to install it"""
+        k = self.kodi
+        self.assertTrue(wait_for(lambda: self.service.receiver is not None))
+        k.settings["player"] = "ytdlp"
+        self.service.monitor.onSettingsChanged()
+        self.assertTrue(wait_for(lambda: "InstallAddon(script.module.ytcast.ytdlp)" in k.builtins))
 
     def test_nothing_to_play_with(self):
         k = self.kodi
