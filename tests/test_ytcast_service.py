@@ -515,6 +515,54 @@ class ServiceTest(unittest.TestCase):
         self.service.player.onAVStarted()
         self.assertTrue(wait_for(lambda: k.progress[-1] is None))
 
+    def receiver_threads(self):
+        """The receiver's threads still running: its own and its DIAL server's"""
+        def ours(t):
+            target = getattr(t, "_target", None)
+            owner = getattr(target, "__self__", None)
+            names = (getattr(target, "__module__", None) or "", type(owner).__module__ if owner else "")
+            return t.is_alive() and any(n.startswith("ytcast") for n in names)
+        return [t for t in threading.enumerate() if ours(t)]
+
+    def test_stops_quickly(self):
+        """Kodi waits for every thread of the add-on when it stops it (to update it, say), and kills it after
+        5 s: all of them end within 2 s, a phone's open DIAL connection (kept alive) included"""
+        k = self.kodi
+        self.assertTrue(wait_for(lambda: self.service.receiver is not None and
+                                 all(s.connected for s in self.service.sessions.values()), 10))
+        phone = http.client.HTTPConnection("127.0.0.1", self.service.dial.port, timeout=10)
+        phone.request("GET", "/apps/YouTube")
+        phone.getresponse().read()  # the connection stays open, as the app keeps it
+        self.assertTrue(self.receiver_threads())
+        start = time.time()
+        k.abort = True
+        self.thread.join(10)
+        self.assertTrue(wait_for(lambda: not self.receiver_threads(), 10), self.receiver_threads())
+        took = time.time() - start
+        phone.close()
+        self.assertLess(took, 2.0, "took %.1f s" % took)
+
+    def test_stops_quickly_with_a_slow_youtube(self):
+        """YouTube taking its time over the goodbyes: the sessions say it at once, and wait 2 s at most"""
+        k = self.kodi
+        self.assertTrue(wait_for(lambda: self.service.receiver is not None and
+                                 all(s.connected for s in self.service.sessions.values()), 10))
+        self.assertEqual(len(self.service.sessions), 2)
+        for session in self.service.sessions.values():
+            real = session.http.request
+
+            def slow(method, url, form=None, timeout=20, real=real):
+                if form and "loungeScreenDisconnected" in str(form):
+                    time.sleep(min(timeout, 1.5))
+                return real(method, url, form=form, timeout=timeout)
+            session.http.request = slow
+        start = time.time()
+        k.abort = True
+        self.thread.join(10)
+        self.assertTrue(wait_for(lambda: not self.receiver_threads(), 10), self.receiver_threads())
+        took = time.time() - start
+        self.assertLess(took, 2.5, "took %.1f s" % took)
+
     def connect_and_cast(self, video_ids, at="0"):
         k, yt = self.kodi, self.yt
         self.assertTrue(wait_for(lambda: self.service.receiver is not None and

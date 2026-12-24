@@ -22,6 +22,7 @@ from . import protocol
 
 TOKEN_REFRESH_FALLBACK = 13 * 24 * 3600  # yt-cast-receiver's fallback when the server doesn't say
 LISTEN_TIMEOUT = 90  # the server sends something at least every half a minute or so
+GOODBYE_TIMEOUT = 2
 RETRY_MAX = 300
 
 
@@ -212,7 +213,8 @@ class Session(object):
             return
         if self.connected:
             try:
-                self._send_now([protocol.lounge_screen_disconnected()])
+                # A goodbye that takes longer doesn't keep Kodi waiting (it allows a stopping add-on 5 s)
+                self._send_now([protocol.lounge_screen_disconnected()], timeout=GOODBYE_TIMEOUT)
             except Exception:
                 pass
         self._stop.set()
@@ -435,13 +437,13 @@ class Session(object):
                     except Exception as e2:
                         self.log("%s: sending failed again: %s" % (self.client_name, e2))
 
-    def _send_now(self, messages):
+    def _send_now(self, messages, timeout=20):
         with self._lock:
             aid = messages[0].aid
             url = self._url("/api/lounge/bc/bind?") + self.bind.query("send", aid)
             form = protocol.send_payload(messages, self.ofs)
             self.ofs += len(messages)
         self.log("%s: sending %s" % (self.client_name, [m.name for m in messages]), True)
-        status, body = self.http.request("POST", url, form=form)
+        status, body = self.http.request("POST", url, form=form, timeout=timeout)
         if status != 200:
             raise HttpError("status %s" % status, status)

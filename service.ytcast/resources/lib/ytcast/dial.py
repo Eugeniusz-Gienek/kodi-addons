@@ -7,6 +7,7 @@ Adaptive reads a manifest only over HTTP.
 Answers as yt-cast-receiver's DIAL server (peer-dial, MIT License) does.
 """
 
+import socket
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from socketserver import ThreadingMixIn
@@ -48,6 +49,7 @@ APP_DESC = """<?xml version="1.0" encoding="UTF-8"?>
 """
 
 MAX_BODY = 8192
+IDLE_TIMEOUT = 60
 MAX_MANIFEST = 1024 * 1024
 
 
@@ -60,6 +62,22 @@ class _Server(ThreadingMixIn, HTTPServer):
     daemon_threads = True
     allow_reuse_address = True
     log = None
+
+    def __init__(self, *args, **kwargs):
+        HTTPServer.__init__(self, *args, **kwargs)
+        self.open = set()  # the connections being served: closed on stop, so their threads end
+        self.open_lock = threading.Lock()
+
+    def close_connections(self):
+        """Ends every connection still open (a phone's kept-alive one, waiting for its next request): Kodi
+        waits for all of an add-on's threads when it stops it, and kills it after 5 s"""
+        with self.open_lock:
+            connections = list(self.open)
+        for connection in connections:
+            try:
+                connection.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
 
     def handle_error(self, request, client_address):
         # A phone that gave up waiting and hung up is nothing to print a traceback about
@@ -112,6 +130,7 @@ class DialServer(object):
         if self.server:
             self.server.shutdown()
             self.server.server_close()
+            self.server.close_connections()
             self.server = None
 
 
@@ -120,6 +139,20 @@ def _handler(dial):
         server_version = "ytcast/1.0"
         sys_version = ""
         protocol_version = "HTTP/1.1"
+        timeout = IDLE_TIMEOUT  # a kept-alive connection left idle this long is closed
+
+        def setup(self):
+            BaseHTTPRequestHandler.setup(self)
+            with self.server.open_lock:
+                self.server.open.add(self.connection)
+
+        def finish(self):
+            with self.server.open_lock:
+                self.server.open.discard(self.connection)
+            try:
+                BaseHTTPRequestHandler.finish(self)
+            except OSError:
+                pass
 
         def log_message(self, fmt, *args):
             dial.log("DIAL %s %s" % (self.address_string(), fmt % args), True)

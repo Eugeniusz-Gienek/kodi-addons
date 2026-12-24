@@ -165,7 +165,13 @@ class Service(object):
             note(text(30100) % s.name, seconds=15)
 
     def stop(self):
+        """Everything stops at once, the sessions' goodbyes to YouTube while the rest closes: Kodi waits for all
+        of an add-on's threads when it stops it, and kills it after 5 s"""
         self.close_progress()
+        stopping = [threading.Thread(target=session.stop, name="ytcast-stop-%s" % theme, daemon=True)
+                    for theme, session in self.sessions.items()]
+        for thread in stopping:
+            thread.start()
         if self.player.fetcher is not None:
             self.player.fetcher.stop()
             self.player.fetcher = None
@@ -175,8 +181,8 @@ class Service(object):
         if self.dial:
             self.dial.stop()
             self.dial = None
-        for session in self.sessions.values():
-            session.stop()
+        for thread in stopping:
+            thread.join(4)
         self.sessions = {}
         if self.receiver:
             self.player.receiver = None
