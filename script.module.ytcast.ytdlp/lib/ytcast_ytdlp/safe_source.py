@@ -8,9 +8,10 @@ interpreter that first needed it:
   it ends; the next one to compile such an escape (a service restarted after an update, say) reads freed memory
   and Kodi crashes. Each escape is written as the code point it names (\\uXXXX or \\UXXXXXXXX), the same string.
   Raw strings are left alone: there \\N{} is text, or a regular expression's escape, which doesn't go that way.
-- datetime.datetime.strptime: it keeps that interpreter's _strptime module, emptied (all None) when it ends, so
-  every later call fails with "'NoneType' object is not callable" (for every add-on). A call is written as what it
-  does, _strptime._strptime_datetime(the class, ...), with this interpreter's own _strptime.
+- datetime.datetime.strptime (3.11 and older; 3.12 imports _strptime on each call): it keeps that interpreter's
+  _strptime module, emptied (all None) when it ends, so every later call fails with "'NoneType' object is not
+  callable" (for every add-on). A call is written as what it does there, _strptime._strptime_datetime(the class,
+  ...), with this interpreter's own _strptime. Only for those Pythons: 3.14 calls the function something else.
 
 Plain Python.
 """
@@ -112,15 +113,15 @@ def _strptime_calls(text):
     return text
 
 
-def rewrite(source):
-    """source (bytes) with \\N{NAME} escapes in its non-raw strings written as code points and datetime's
-    strptime calls made through this interpreter's own _strptime"""
-    if b"\\N{" not in source and b"strptime" not in source:
+def rewrite(source, strptime=True):
+    """source (bytes) with \\N{NAME} escapes in its non-raw strings written as code points, and (strptime: for
+    Python 3.11 and older) datetime's strptime calls made through this interpreter's own _strptime"""
+    if b"\\N{" not in source and not (strptime and b"strptime" in source):
         return source
     encoding = tokenize.detect_encoding(io.BytesIO(source).readline)[0]
     text = source.decode(encoding)
     if "\\N{" in text:
         text = _named_escapes(text)
-    if "strptime" in text:
+    if strptime and "strptime" in text:
         text = _strptime_calls(text)
     return text.encode(encoding)

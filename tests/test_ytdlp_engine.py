@@ -255,12 +255,15 @@ class SafeSourceTest(unittest.TestCase):
             "def holder():\n    return Holder\n"
             "e = holder().datetime.strptime('2026', '%Y')\n"
             "f = Holder.datetime.strptime('7', '%H')\n")
-        before, after = {}, {}
-        exec(compile(source, "before", "exec"), before)
         rewritten = safe_source.rewrite(source.encode()).decode()
-        exec(compile(rewritten, "after", "exec"), after)
-        for key in "abcdef":
-            self.assertEqual(after[key], before[key], key)
+        import _strptime
+        if hasattr(_strptime, "_strptime_datetime"):  # Python 3.13 and older: the rewritten calls run
+            before, after = {}, {}
+            exec(compile(source, "before", "exec"), before)
+            exec(compile(rewritten, "after", "exec"), after)
+            for key in "abcdef":
+                self.assertEqual(after[key], before[key], key)
+        self.assertEqual(safe_source.rewrite(source.encode(), False).decode(), source)  # 3.12 and newer
         self.assertEqual(rewritten.count("_strptime_datetime("), 3)  # a, b and f
         self.assertIn("__import__('_strptime')._strptime_datetime(dt.datetime, '2026-12-24", rewritten)
         self.assertIn("c = 'dt.datetime.strptime(x, y)'", rewritten)
@@ -332,7 +335,7 @@ class EngineTest(unittest.TestCase):
         self.assertEqual(module.COMMA, "a\uff0c b")  # from the copy rewritten for Kodi's Python
         self.assertEqual(module.DAY, "24.12.2026")
         self.assertTrue(module.__file__.startswith(os.path.join(self.tmp, "data", "yt-dlp-")))
-        self.assertIn("-kodi2.zip", module.__file__)
+        self.assertIn("-kodi3-py%d%d.zip" % sys.version_info[:2], module.__file__)
         options = sys.modules["yt_dlp"].LAST["options"]
         self.assertEqual(sys.modules["yt_dlp"].LAST["url"], "https://www.youtube.com/watch?v=dlrQFzLneY4")
         self.assertEqual(list(options["js_runtimes"]), ["deno"])
@@ -372,7 +375,7 @@ class EngineTest(unittest.TestCase):
         self.assertEqual(sys.modules["yt_dlp"].VERSION, "two")  # the newer one, imported anew
         names = [n for n in os.listdir(e.dir) if n.startswith("yt-dlp-")]
         self.assertEqual(len(names), 2, names)  # the new one and its copy for Kodi's Python; the old ones gone
-        self.assertEqual(len([n for n in names if n.endswith("-kodi2.zip")]), 1, names)
+        self.assertEqual(len([n for n in names if n.endswith("-kodi3-py%d%d.zip" % sys.version_info[:2])]), 1, names)
         # A failed check keeps what's there
         del self.gh.files[engine.YTDLP_URL + "SHA2-256SUMS"]
         self.now[0] += engine.RUNTIME_EVERY
@@ -382,6 +385,27 @@ class EngineTest(unittest.TestCase):
         # A new engine on the same folder knows what it has
         again = self.make()
         self.assertTrue(again.ready())
+
+    def test_copy_for_each_python(self):
+        """strptime calls rewritten only for Python 3.11 and older; a copy of its own for each Python"""
+        video, _, _ = webm()
+        audio, _, _ = mp4()
+        self.gh.put("https://v.example/video", video)
+        self.gh.put("https://a.example/audio", audio)
+        e = self.make(python=(3, 11))
+        e.prepare()
+        path = e._kodi_copy(e._ytdlp_path())
+        self.assertTrue(path.endswith("-kodi3-py311.zip"), path)
+        with zipfile.ZipFile(path) as z:
+            source = z.read("yt_dlp/__init__.py").decode()
+        self.assertIn("__import__('_strptime')._strptime_datetime(dt.datetime, '20261224'", source)
+        self.assertIn("\\uff0c", source)
+        newer = self.make(python=(3, 14))._kodi_copy(e._ytdlp_path())
+        self.assertTrue(newer.endswith("-kodi3-py314.zip"), newer)
+        with zipfile.ZipFile(newer) as z:
+            source = z.read("yt_dlp/__init__.py").decode()
+        self.assertIn("dt.datetime.strptime('20261224'", source)
+        self.assertIn("\\uff0c", source)
 
     def test_checksum_mismatch(self):
         self.gh.put(engine.YTDLP_URL + "SHA2-256SUMS", "%s  yt-dlp\n" % ("1" * 64))

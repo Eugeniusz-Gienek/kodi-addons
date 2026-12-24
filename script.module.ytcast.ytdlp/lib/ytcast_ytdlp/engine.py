@@ -34,7 +34,7 @@ DENO_URL = "https://github.com/denoland/deno/releases/latest/download/"
 QUICKJS_URL = "https://github.com/quickjs-ng/quickjs/releases/latest/download/"
 YTDLP_EVERY = 6 * 3600  # how often a newer yt-dlp is looked for: YouTube changes things, yt-dlp follows within days
 RUNTIME_EVERY = 30 * 24 * 3600  # the JavaScript runtime rarely matters
-SAFE_COPY = "kodi2"  # the rewritten copy's mark; a new one when the rewriting changes
+SAFE_COPY = "kodi3"  # the rewritten copy's mark; a new one when the rewriting changes
 USER_AGENT = "YouTube Cast Receiver for Kodi"
 CHUNK = 256 * 1024
 TIMEOUT = 30
@@ -132,8 +132,9 @@ class Engine(object):
     """status(what, fraction) while fetching: what is "ytdlp" or "runtime", fraction 0..1 or None"""
 
     def __init__(self, data_dir, log=None, android=False, system=None, machine=None, bits=None, opener=None,
-                 clock=time.time):
+                 clock=time.time, python=None):
         self.dir = data_dir
+        self.python = tuple(python or sys.version_info[:2])  # the Python yt-dlp's copy is rewritten for
         self.log = log or (lambda message: None)
         self.android = android
         self.system = system or platform.system()
@@ -335,7 +336,9 @@ class Engine(object):
 
     def _kodi_copy(self, path):
         """yt-dlp's zip with its source rewritten for Kodi's Python (see safe_source), made once per version"""
-        safe = path[:-len(".zip")] + "-" + SAFE_COPY + ".zip"
+        # Named for the Python too: what needs rewriting depends on it, and Kodi may come with a newer one
+        safe = path[:-len(".zip")] + "-%s-py%d%d.zip" % ((SAFE_COPY,) + self.python)
+        strptime = self.python < (3, 12)
         if os.path.isfile(safe):
             return safe
         try:
@@ -344,7 +347,7 @@ class Engine(object):
                 for info in source.infolist():
                     data = source.read(info)
                     if info.filename.endswith(".py"):
-                        data = safe_source.rewrite(data)
+                        data = safe_source.rewrite(data, strptime)
                     copy.writestr(info, data, compress_type=zipfile.ZIP_DEFLATED, compresslevel=1)
             os.replace(safe + ".part", safe)
         except Exception as e:
