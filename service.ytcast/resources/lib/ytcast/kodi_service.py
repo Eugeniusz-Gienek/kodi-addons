@@ -145,8 +145,10 @@ class Service(object):
         self.receiver = Receiver(self.player, self.sessions, self.on_sender, self.log, self.on_trouble)
         self.player.receiver = self.receiver
         self.dial = DialServer(s.port, self.uuid, self.pid, lambda: self.settings.name, self.launch,
-                               lambda: any(x.connected for x in self.sessions.values()), self.log)
+                               lambda: any(x.connected for x in self.sessions.values()), self.log,
+                               manifest=lambda name: self.player.manifests.get(name))
         port = self.dial.start()
+        self.player.manifest_base = "http://127.0.0.1:%d/manifest/" % port
         self.ssdp = Ssdp(self.uuid, port, self.log, self.boot_id)
         try:
             self.ssdp.start()

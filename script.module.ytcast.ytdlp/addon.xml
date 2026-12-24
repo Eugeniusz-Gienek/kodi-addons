@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<addon id="script.module.ytcast.ytdlp" name="yt-dlp for YouTube Cast Receiver" version="0.1.1" provider-name="Eugeniusz-Gienek">
+<addon id="script.module.ytcast.ytdlp" name="yt-dlp for YouTube Cast Receiver" version="0.1.2" provider-name="Eugeniusz-Gienek">
   <requires>
     <import addon="xbmc.python" version="3.0.0"/>
   </requires>
@@ -20,7 +20,7 @@ Beim ersten Mal l√§dt es yt-dlp und Deno, die JavaScript-Laufzeit, die yt-dlp f√
     <platform>all</platform>
     <license>MIT</license>
     <source>https://github.com/Eugeniusz-Gienek/kodi-addons</source>
-    <news>0.1.1: the video and sound it chose, in a manifest of its own, instead of YouTube's HLS playlist, where InputStream Adaptive picked the sound itself (sometimes one that stalled). HLS only for live streams&#10;0.1.0: first version, for trying out</news>
+    <news>0.1.2: yt-dlp imported from a copy whose &#92;N{name} escapes are written as code points: with those, Python 3.11 can crash Kodi when an add-on that imported yt-dlp before has been stopped (as when the receiver is updated)&#10;0.1.1: the video and sound it chose, in a manifest of its own, instead of YouTube's HLS playlist, where InputStream Adaptive picked the sound itself (sometimes one that stalled). HLS only for live streams&#10;0.1.0: first version, for trying out</news>
     <assets>
       <icon>resources/icon.png</icon>
     </assets>

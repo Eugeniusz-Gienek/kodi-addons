@@ -14,6 +14,7 @@ import json
 import os
 import sys
 import time
+from urllib.parse import quote
 
 import xbmc
 import xbmcaddon
@@ -101,6 +102,8 @@ class KodiPlayer(xbmc.Player):
         self.fetcher = None
         self.engine_made = None
         self.engine_version = None
+        self.manifest_base = None  # http://127.0.0.1:<port>/manifest/, where the receiver hands Kodi manifests
+        self.manifests = {}  # name -> path, for the last few handed to Kodi
         self.again = False
         self.position_asked = 0
         self.watch = watch.StreamWatch(watch.LogTail(log_file))  # Kodi's log, for a stream that broke
@@ -185,13 +188,22 @@ class KodiPlayer(xbmc.Player):
             return
         result = data["result"]
         self.log("yt-dlp found %s%s" % (data.get("video_id"), " (looked up ahead)" if data.get("ahead") else ""), True)
-        item = xbmcgui.ListItem(path=result["path"])
+        path = result["path"]
+        remote = path.startswith(("http://", "https://"))
+        if not remote:
+            # InputStream Adaptive reads a manifest only over HTTP: from the receiver's own server, then
+            name = os.path.basename(path)
+            self.manifests = {k: v for k, v in list(self.manifests.items())[-4:]}
+            self.manifests[name] = path
+            path = self.manifest_base + quote(name)
+        item = xbmcgui.ListItem(path=path)
         item.setMimeType(result["mimetype"])
         item.setContentLookup(False)
         item.setProperty("inputstream", ADAPTIVE)
         if result.get("headers"):
             item.setProperty("inputstream.adaptive.stream_headers", result["headers"])
-            item.setProperty("inputstream.adaptive.manifest_headers", result["headers"])
+            if remote:
+                item.setProperty("inputstream.adaptive.manifest_headers", result["headers"])
         if self.position_asked > 0 and not result.get("live"):
             item.setProperty("StartOffset", str(self.position_asked))
         try:
@@ -204,8 +216,8 @@ class KodiPlayer(xbmc.Player):
         if result.get("thumbnail"):
             item.setArt({"thumb": result["thumbnail"], "icon": result["thumbnail"]})
         self.asked_at = time.time()  # Kodi gets its own minute to open it
-        self.watch.start(result["path"], self.again)
-        xbmc.Player.play(self, result["path"], item)
+        self.watch.start(path, self.again)
+        xbmc.Player.play(self, path, item)
 
     def play(self, video_id, position, theme, again=False):
         addon_id = self.addon()

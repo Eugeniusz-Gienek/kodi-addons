@@ -14,7 +14,7 @@ import zipfile
 import xml.etree.ElementTree as ET
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "script.module.ytcast.ytdlp", "lib"))
-from ytcast_ytdlp import engine, manifest  # noqa: E402
+from ytcast_ytdlp import engine, manifest, safe_source  # noqa: E402
 
 
 # Stream starts
@@ -147,6 +147,7 @@ class YoutubeDL(object):
         return json.loads(INFO)
 INFO = %r
 VERSION = %r
+COMMA = ', '.join(['a', 'b']).replace(',', '\\N{FULLWIDTH COMMA}')
 '''
 
 
@@ -206,6 +207,52 @@ INFO = {
 DENO = "deno-x86_64-unknown-linux-gnu.zip"
 
 
+class SafeSourceTest(unittest.TestCase):
+    """yt-dlp's source without \\N{} escapes: the same strings, nothing else touched"""
+
+    SOURCE = (
+        "# -*- coding: utf-8 -*-\n"
+        "a = 'x\\N{FULLWIDTH COMMA}y'\n"
+        "b = r'\\N{DIGIT ONE}'\n"
+        "c = '\\\\N{DIGIT ONE}'\n"
+        "d = f'{1 + 1}\\N{EM DASH}{\"z\"}'\n"
+        "e = \"\"\"\n\\N{grinning face} \\N{latin small letter a}\"\"\"\n"
+        "f = b'\\\\N{x}'\n"
+        "h = 'caf\u00e9 \\N{BULLET}'\n")
+
+    def test_rewrite(self):
+        source = self.SOURCE.encode("utf-8")
+        before, after = {}, {}
+        exec(compile(source, "before", "exec"), before)
+        rewritten = safe_source.rewrite(source)
+        exec(compile(rewritten, "after", "exec"), after)
+        for name in "abcdefh":
+            self.assertEqual(after[name], before[name], name)
+        text = rewritten.decode("utf-8")
+        self.assertNotIn("FULLWIDTH", text)
+        self.assertIn("\\uff0c", text)
+        self.assertIn("\\U0001f600", text)  # past the first 65536 code points
+        self.assertIn("r'\\N{DIGIT ONE}'", text)  # raw: as it was
+        self.assertIn("'\\\\N{DIGIT ONE}'", text)  # an escaped backslash: as it was
+        unknown = b"g = '\\N{NOT A REAL NAME}'\n"  # no such character: left for Python to complain about
+        self.assertEqual(safe_source.rewrite(unknown), unknown)
+        self.assertEqual(safe_source.rewrite(b"x = 1\n"), b"x = 1\n")
+
+    def test_tokens_of_python_3_11(self):
+        """Before 3.12 an f-string is one STRING token: the same result from those"""
+        import tokenize
+        text = "d = f'{1}\\N{EM DASH}'\n"
+        real = tokenize.generate_tokens
+        try:
+            tokenize.generate_tokens = lambda readline: iter([
+                tokenize.TokenInfo(tokenize.NAME, "d", (1, 0), (1, 1), text),
+                tokenize.TokenInfo(tokenize.OP, "=", (1, 2), (1, 3), text),
+                tokenize.TokenInfo(tokenize.STRING, text[4:-1], (1, 4), (1, len(text) - 1), text)])
+            self.assertEqual(safe_source.rewrite(text.encode()), b"d = f'{1}\\u2014'\n")
+        finally:
+            tokenize.generate_tokens = real
+
+
 class EngineTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
@@ -251,6 +298,10 @@ class EngineTest(unittest.TestCase):
         self.gh.put("https://v.example/video", video)
         self.gh.put("https://a.example/audio", audio)
         result = e.lookup("dlrQFzLneY4", 1080, False)
+        module = sys.modules["yt_dlp"]
+        self.assertEqual(module.COMMA, "a\uff0c b")  # from the copy rewritten for Kodi's Python
+        self.assertTrue(module.__file__.startswith(os.path.join(self.tmp, "data", "yt-dlp-")))
+        self.assertIn("-kodi1.zip", module.__file__)
         options = sys.modules["yt_dlp"].LAST["options"]
         self.assertEqual(sys.modules["yt_dlp"].LAST["url"], "https://www.youtube.com/watch?v=dlrQFzLneY4")
         self.assertEqual(list(options["js_runtimes"]), ["deno"])
@@ -288,7 +339,9 @@ class EngineTest(unittest.TestCase):
         self.assertNotIn(engine.DENO_URL + DENO, self.gh.asked[asked:])  # the runtime only monthly
         e.lookup("a", 720, False)
         self.assertEqual(sys.modules["yt_dlp"].VERSION, "two")  # the newer one, imported anew
-        self.assertEqual(len([n for n in os.listdir(e.dir) if n.startswith("yt-dlp-")]), 1)
+        names = [n for n in os.listdir(e.dir) if n.startswith("yt-dlp-")]
+        self.assertEqual(len(names), 2, names)  # the new one and its copy for Kodi's Python; the old ones gone
+        self.assertEqual(len([n for n in names if n.endswith("-kodi1.zip")]), 1, names)
         # A failed check keeps what's there
         del self.gh.files[engine.YTDLP_URL + "SHA2-256SUMS"]
         self.now[0] += engine.RUNTIME_EVERY

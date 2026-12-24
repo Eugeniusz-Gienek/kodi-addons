@@ -827,6 +827,12 @@ class DialTest(unittest.TestCase):
             other.stop()
 
 
+    def test_manifest_only_for_this_machine(self):
+        """Manifests go to Kodi on this machine; the network gets a 404 even for one that exists"""
+        self.assertTrue(dial.local("127.0.0.1") and dial.local("::1") and dial.local("::ffff:127.0.0.1"))
+        self.assertFalse(dial.local("192.168.0.88") or dial.local("::ffff:192.168.0.88") or dial.local("10.127.0.1"))
+
+
 class SsdpTest(unittest.TestCase):
     def test_answers(self):
         search = ("M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 1\r\n"

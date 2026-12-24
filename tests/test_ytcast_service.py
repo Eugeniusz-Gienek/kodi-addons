@@ -15,6 +15,8 @@ import threading
 import time
 import types
 import unittest
+import urllib.error
+import urllib.request
 
 sys.path.insert(0, os.path.dirname(__file__))
 from test_ytcast import ADDON, FAILED, NOT_OPENED, SIGN_IN, STALLED, FakeYouTube, device, wait_for  # noqa: E402
@@ -249,7 +251,12 @@ class Kodi(object):
                 kodi.lookup_gate.wait(5)
                 if video_id in kodi.engine_fail:
                     raise Exception("[youtube] %s: Video unavailable" % video_id)
-                return {"path": "/manifests/%s.mpd" % video_id, "mimetype": "application/dash+xml",
+                folder = os.path.join(kodi.data, "manifests")
+                os.makedirs(folder, exist_ok=True)
+                path = os.path.join(folder, "%s.mpd" % video_id)
+                with open(path, "w") as f:
+                    f.write("<MPD>%s</MPD>" % video_id)
+                return {"path": path, "mimetype": "application/dash+xml",
                         "headers": "User-Agent=Mozilla%2F5.0", "title": "Dark Christmas", "artist": "TARJA",
                         "thumbnail": "https://i.ytimg.com/x.jpg", "duration": 281, "live": False}
 
@@ -538,11 +545,20 @@ class ServiceTest(unittest.TestCase):
         k.lookup_gate.set()
         self.assertTrue(wait_for(lambda: k.items))
         path, item = k.items[0]
-        self.assertEqual(path, "/manifests/dlrQFzLneY4.mpd")
+        port = self.service.dial.port
+        self.assertEqual(path, "http://127.0.0.1:%d/manifest/dlrQFzLneY4.mpd" % port)
+        with urllib.request.urlopen(path, timeout=5) as response:  # as InputStream Adaptive reads it
+            self.assertEqual(response.read(), b"<MPD>dlrQFzLneY4</MPD>")
+            self.assertEqual(response.headers["Content-Type"], "application/dash+xml")
+        for other in ("other.mpd", "..%2Fmanifests%2FdlrQFzLneY4.mpd", "%2Fetc%2Fpasswd"):
+            with self.assertRaises(urllib.error.HTTPError) as caught:
+                urllib.request.urlopen("http://127.0.0.1:%d/manifest/%s" % (port, other), timeout=5)
+            self.assertEqual(caught.exception.code, 404)
         self.assertEqual(item.mimetype, "application/dash+xml")
         self.assertFalse(item.lookup)
         self.assertEqual(item.properties["inputstream"], "inputstream.adaptive")
         self.assertEqual(item.properties["inputstream.adaptive.stream_headers"], "User-Agent=Mozilla%2F5.0")
+        self.assertNotIn("inputstream.adaptive.manifest_headers", item.properties)  # its own server, no headers
         self.assertEqual(item.properties["StartOffset"], "12")
         self.assertEqual(item.tag.values, {"title": "Dark Christmas", "artists": ["TARJA"]})
         self.assertEqual(item.art["thumb"], "https://i.ytimg.com/x.jpg")
@@ -553,7 +569,7 @@ class ServiceTest(unittest.TestCase):
         self.assertTrue(wait_for(lambda: ("aaaaaaaaaaa", 1080, False) in k.lookups))  # the next one, ahead
         self.service.player.onPlayBackEnded()
         self.assertTrue(wait_for(lambda: len(k.items) == 2))
-        self.assertEqual(k.items[1][0], "/manifests/aaaaaaaaaaa.mpd")
+        self.assertEqual(k.items[1][0], "http://127.0.0.1:%d/manifest/aaaaaaaaaaa.mpd" % port)
         self.assertEqual(len(k.lookups), 2)  # played from the lookup made ahead of time
         self.assertNotIn("StartOffset", k.items[1][1].properties)
         self.assertFalse(any("Traceback" in line for line in k.log), k.log)
@@ -579,13 +595,13 @@ class ServiceTest(unittest.TestCase):
                     "    def runtime(self):\n        return 'deno'\n"
                     "    def prepare(self, status=None):\n        pass\n"
                     "    def lookup(self, video_id, quality, av1):\n"
-                    "        return {'path': '/new/%s.mpd' % video_id, 'mimetype': 'application/dash+xml',\n"
+                    "        return {'path': 'https://new.example/%s.mpd' % video_id, 'mimetype': 'application/dash+xml',\n"
                     "                'headers': '', 'title': '', 'artist': '', 'thumbnail': '', 'duration': 0,\n"
                     "                'live': False}\n")
         k.engine_version = "0.1.1"
         self.service.player.onPlayBackEnded()
         self.assertTrue(wait_for(lambda: len(k.items) == 2))
-        self.assertEqual(k.items[1][0], "/new/aaaaaaaaaaa.mpd")
+        self.assertEqual(k.items[1][0], "https://new.example/aaaaaaaaaaa.mpd")
         self.assertTrue(any("0.1.1 in use from now on (was 0.1.0)" in line for line in k.log))
         self.assertFalse(any("Traceback" in line for line in k.log), k.log)
 

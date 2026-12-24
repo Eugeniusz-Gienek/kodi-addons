@@ -1,6 +1,8 @@
 # Copyright 2026 Eugeniusz-Gienek
 # Licensed under the MIT License, see LICENSE.txt
 """The DIAL side: what the YouTube app reads after finding Kodi on the network, and where it sends the pairing code.
+Also the manifests yt-dlp's lookups write, at /manifest/<name>, for Kodi on this machine only: InputStream
+Adaptive reads a manifest only over HTTP.
 
 Answers as yt-cast-receiver's DIAL server (peer-dial, MIT License) does.
 """
@@ -46,6 +48,12 @@ APP_DESC = """<?xml version="1.0" encoding="UTF-8"?>
 """
 
 MAX_BODY = 8192
+MAX_MANIFEST = 1024 * 1024
+
+
+def local(address):
+    """Whether a client's address is this machine's own"""
+    return address in ("127.0.0.1", "::1") or address.startswith(("127.", "::ffff:127."))
 
 
 class _Server(ThreadingMixIn, HTTPServer):
@@ -66,9 +74,11 @@ class _Server(ThreadingMixIn, HTTPServer):
 
 class DialServer(object):
     """launch(theme, pairing_code) pairs a sender (raises when it can't); running() says whether YouTube's
-    side is reachable. Names are read when asked, so a change shows at once."""
+    side is reachable; manifest(name) gives the path of a manifest handed to Kodi, or None. Names are read when
+    asked, so a change shows at once."""
 
-    def __init__(self, port, uuid, pid, name, launch, running, log=None, manufacturer="Kodi", model="Kodi"):
+    def __init__(self, port, uuid, pid, name, launch, running, log=None, manufacturer="Kodi", model="Kodi",
+                 manifest=None):
         self.port = port
         self.uuid = uuid
         self.pid = pid
@@ -78,6 +88,7 @@ class DialServer(object):
         self.log = log or (lambda message, debug=False: None)
         self.manufacturer = manufacturer
         self.model = model
+        self.manifest = manifest or (lambda name: None)  # name -> the file's path, for those handed to Kodi
         self.server = None
         self.thread = None
 
@@ -154,10 +165,22 @@ def _handler(dial):
                 link = '  <link rel="run" href="%s"/>\n' % escape(dial.pid) if running else ""
                 body = APP_DESC.format(state="running" if running else "stopped", link=link)
                 self._reply(200, body.encode("utf-8"), {"Content-Type": "application/xml"})
+            elif path.startswith("/manifest/") and local(self.client_address[0]):
+                self._manifest(path[len("/manifest/"):])
             else:
                 self._reply(404)
 
         do_HEAD = do_GET
+
+        def _manifest(self, name):
+            found = dial.manifest(name)
+            try:
+                with open(found, "rb") as f:
+                    body = f.read(MAX_MANIFEST)
+            except (TypeError, OSError):
+                self._reply(404)
+                return
+            self._reply(200, body, {"Content-Type": "application/dash+xml", "Cache-Control": "no-store"})
 
         def do_POST(self):
             path = self._path()

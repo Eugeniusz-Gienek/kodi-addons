@@ -27,13 +27,14 @@ import urllib.request
 import zipfile
 from urllib.parse import quote, urlencode
 
-from . import manifest
+from . import manifest, safe_source
 
 YTDLP_URL = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/"
 DENO_URL = "https://github.com/denoland/deno/releases/latest/download/"
 QUICKJS_URL = "https://github.com/quickjs-ng/quickjs/releases/latest/download/"
 YTDLP_EVERY = 6 * 3600  # how often a newer yt-dlp is looked for: YouTube changes things, yt-dlp follows within days
 RUNTIME_EVERY = 30 * 24 * 3600  # the JavaScript runtime rarely matters
+SAFE_COPY = "kodi1"  # the rewritten copy's mark; a new one when the rewriting changes
 USER_AGENT = "YouTube Cast Receiver for Kodi"
 CHUNK = 256 * 1024
 TIMEOUT = 30
@@ -312,23 +313,44 @@ class Engine(object):
             raise EngineError("download", "yt-dlp isn't there yet")
         if self.module is not None and self.module_file == path:
             return self.module
+        safe = self._kodi_copy(path)
         for name in list(sys.modules):
             if name in ("yt_dlp", "yt_dlp_ejs") or name.startswith(("yt_dlp.", "yt_dlp_ejs.")):
                 del sys.modules[name]
         sys.path[:] = [p for p in sys.path if not (isinstance(p, str) and os.path.basename(p).startswith("yt-dlp-")
                                                    and os.path.dirname(p) == self.dir)]
-        sys.path.insert(0, path)
+        sys.path.insert(0, safe)
         import importlib
         importlib.invalidate_caches()
         self.module = importlib.import_module("yt_dlp")
         self.module_file = path
         for name in os.listdir(self.dir):  # older ones, no longer in use
-            if name.startswith("yt-dlp-") and name.endswith(".zip") and os.path.join(self.dir, name) != path:
+            if (name.startswith("yt-dlp-") and name.endswith((".zip", ".part"))
+                    and os.path.join(self.dir, name) not in (path, safe)):
                 try:
                     os.remove(os.path.join(self.dir, name))
                 except OSError:
                     pass
         return self.module
+
+    def _kodi_copy(self, path):
+        """yt-dlp's zip with its source rewritten for Kodi's Python (see safe_source), made once per version"""
+        safe = path[:-len(".zip")] + "-" + SAFE_COPY + ".zip"
+        if os.path.isfile(safe):
+            return safe
+        try:
+            with zipfile.ZipFile(path) as source, zipfile.ZipFile(safe + ".part", "w", zipfile.ZIP_DEFLATED,
+                                                                  compresslevel=1) as copy:
+                for info in source.infolist():
+                    data = source.read(info)
+                    if info.filename.endswith(".py"):
+                        data = safe_source.rewrite(data)
+                    copy.writestr(info, data, compress_type=zipfile.ZIP_DEFLATED, compresslevel=1)
+            os.replace(safe + ".part", safe)
+        except Exception as e:
+            # Importing it as it is could take Kodi down: no yt-dlp rather than that
+            raise EngineError("lookup", "can't prepare yt-dlp for Kodi's Python: %s" % e)
+        return safe
 
     def lookup(self, video_id, max_height=1080, av1=False):
         """What Kodi plays for a YouTube video: {"path", "mimetype", "headers", "title", "artist", "thumbnail",
