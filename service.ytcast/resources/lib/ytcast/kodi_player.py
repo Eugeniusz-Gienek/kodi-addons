@@ -11,7 +11,7 @@ import time
 
 import xbmc
 
-from . import audio
+from . import account, audio, watch
 
 YOUTUBE = "plugin.video.youtube"
 TUBED = "plugin.video.tubed"
@@ -70,7 +70,8 @@ class KodiPlayer(xbmc.Player):
     choice() says which add-on to play with: "auto", "youtube" or "tubed". cannot_play(reason, addon) tells
     the TV why a cast can't play ("none" when neither is installed, "missing" when the chosen one isn't)."""
 
-    def __init__(self, choice, cannot_play, log, audio_choice=lambda: "original"):
+    def __init__(self, choice, cannot_play, log, audio_choice=lambda: "original", log_file=None,
+                 youtube_data=None):
         xbmc.Player.__init__(self)
         self.choice = choice
         self.audio_choice = audio_choice
@@ -79,6 +80,9 @@ class KodiPlayer(xbmc.Player):
         self.receiver = None
         self.ours = False  # what plays is a cast
         self.asked_at = None  # when a cast was asked to play and hasn't started yet
+        self.playing_with = None  # the add-on that plays the cast
+        self.watch = watch.StreamWatch(watch.LogTail(log_file))  # Kodi's log, for a stream that broke
+        self.youtube_data = youtube_data  # the YouTube add-on's data folder, for whether it's signed in
 
     # For the receiver
 
@@ -93,7 +97,7 @@ class KodiPlayer(xbmc.Player):
                 return addon_id
         return None
 
-    def play(self, video_id, position, theme):
+    def play(self, video_id, position, theme, again=False):
         addon_id = self.addon()
         if not addon_id:
             choice = self.choice()
@@ -104,6 +108,11 @@ class KodiPlayer(xbmc.Player):
         self.log("asking %s to play %s" % (addon_id, video_id), True)
         self.asked_at = time.time()
         self.ours = True
+        self.playing_with = addon_id
+        self.watch.start(url, again)
+        if again and self.isPlaying():
+            # The broken picture goes now, not once the add-on has found the video again
+            xbmc.Player.stop(self)
         xbmc.Player.play(self, url)
 
     def pause(self):
@@ -118,6 +127,7 @@ class KodiPlayer(xbmc.Player):
         was_ours = self.ours
         self.ours = False
         self.asked_at = None
+        self.watch.stop()
         if was_ours and self.isPlaying():
             xbmc.Player.stop(self)
 
@@ -169,8 +179,43 @@ class KodiPlayer(xbmc.Player):
             rpc("Player.SetAudioStream", {"playerid": player_id, "stream": stream["index"]})
             self.log("audio track %s: %s" % (track_id, stream.get("name") or stream.get("language")))
 
+    def start_failed(self):
+        if not self.asked_at:
+            return False
+        try:
+            self.watch.poll()
+        except Exception as e:
+            self.log("reading Kodi's log failed: %s" % e)
+            self.watch.stop()
+            return False
+        if self.watch.start_failed:
+            self.asked_at = None
+            self.ours = False
+            return True
+        return False
+
+    def stream_broke(self):
+        if not self.ours or self.asked_at:
+            return False
+        try:
+            return self.watch.poll()
+        except Exception as e:
+            self.log("reading Kodi's log failed: %s" % e)
+            self.watch.stop()
+            return False
+
+    def sign_in_offer(self):
+        """(the YouTube add-on's sign-in address, whether YouTube asked for sign-in) when the cast that broke
+        played with the YouTube add-on and it isn't signed in; None otherwise"""
+        if self.playing_with != YOUTUBE or not self.youtube_data:
+            return None
+        version = xbmc.getInfoLabel("System.AddonVersion(%s)" % YOUTUBE)
+        if account.signed_in(version, self.youtube_data) is not False:
+            return None
+        return account.sign_in_url(version), self.watch.sign_in_asked
+
     def check(self):
-        """Called now and then: a cast asked to play that never started"""
+        """Called every second: a cast asked to play that never started"""
         if self.asked_at and time.time() - self.asked_at > START_TIMEOUT:
             self.log("the video didn't start within %d s" % START_TIMEOUT)
             self.asked_at = None
@@ -226,9 +271,12 @@ class KodiPlayer(xbmc.Player):
                 self.receiver.player_stopped()
 
     def onPlayBackError(self):
-        if self.asked_at or self.ours:
+        if self.asked_at:
             self.asked_at = None
             self.ours = False
             if self.receiver:
-                self.receiver.player_failed()
+                self.receiver.player_failed(retry=True)
+        elif self.ours:
+            self.ours = False
+            if self.receiver:
                 self.receiver.player_stopped()

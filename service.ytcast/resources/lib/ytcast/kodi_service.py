@@ -8,6 +8,7 @@ and YouTube Music apps, and the receiver in between, which plays through the You
 
 import os
 import queue
+import threading
 import time
 import uuid
 
@@ -18,7 +19,7 @@ import xbmcvfs
 
 from . import protocol
 from .dial import DialServer
-from .kodi_player import KodiPlayer
+from .kodi_player import START_TIMEOUT, KodiPlayer
 from .lounge import Session
 from .receiver import Receiver
 from .ssdp import Ssdp
@@ -30,6 +31,9 @@ DATA = xbmcvfs.translatePath(ADDON.getAddonInfo("profile"))
 
 TICK = 10
 NO_YOUTUBE_NOTE_AFTER = 120
+QUESTION_FOR = 60  # seconds the TV's question about a stopped cast stays without an answer
+FAILURE_BOX_WAIT = 3
+PROGRESS_AFTER = 4  # a cast that takes longer to start gets the progress bar; a second try gets it at once
 
 
 class Settings(object):
@@ -88,13 +92,20 @@ class Service(object):
         self.inbox = queue.Queue()
         self.monitor = Monitor(self)
         self.player = KodiPlayer(lambda: self.settings.choice, self.cannot_play, self.log,
-                                 lambda: self.settings.audio)
+                                 lambda: self.settings.audio,
+                                 os.path.join(xbmcvfs.translatePath("special://logpath"), "kodi.log"),
+                                 xbmcvfs.translatePath("special://profile/addon_data/plugin.video.youtube"))
         self.receiver = None
         self.sessions = {}
         self.dial = None
         self.ssdp = None
         self.lost_since = None
         self.told_no_youtube = False
+        self.progress = None  # Kodi's small progress bar for a cast starting
+        self.progress_for = None  # the start it's for
+        self.progress_second = None
+        self.progress_message = None
+        self.next_progress_message = None  # for the second try about to be asked for
         self.uuid = self.store.get("uuid")
         if not self.uuid:
             self.uuid = str(uuid.uuid4())
@@ -118,7 +129,7 @@ class Service(object):
         self.sessions = {}
         for theme in (protocol.YOUTUBE, protocol.MUSIC):
             self.sessions[theme] = Session(theme, s.name, self.store, self.on_messages, self.on_state, self.log)
-        self.receiver = Receiver(self.player, self.sessions, self.on_sender, self.log)
+        self.receiver = Receiver(self.player, self.sessions, self.on_sender, self.log, self.on_trouble)
         self.player.receiver = self.receiver
         self.dial = DialServer(s.port, self.uuid, self.pid, lambda: self.settings.name, self.launch,
                                lambda: any(x.connected for x in self.sessions.values()), self.log)
@@ -139,6 +150,7 @@ class Service(object):
             note(text(30100) % s.name, seconds=15)
 
     def stop(self):
+        self.close_progress()
         if self.ssdp:
             self.ssdp.stop()
             self.ssdp = None
@@ -178,6 +190,93 @@ class Service(object):
             return
         note(text(30101 if kind == "connected" else 30102) % sender.name)
 
+    def on_trouble(self, kind, cause):
+        """A cast broke partway (YouTube stopped sending it) or didn't start: the receiver asks for it again,
+        and stops it if that fails too. The TV says so, offering the YouTube add-on's sign-in when it isn't
+        signed in. On a thread of its own: Kodi's box takes a moment to come, a question waits for an answer,
+        the casts don't."""
+        if kind == "retrying":
+            # Said on the progress bar, which comes at once for the second try
+            self.next_progress_message = text(30107 if cause == "broke" else 30113)
+            if cause == "start":
+                threading.Thread(target=self.close_failure_box, daemon=True).start()
+            return
+        offer = None
+        if kind == "stopped":
+            try:
+                offer = self.player.sign_in_offer()
+            except Exception as e:
+                self.log("can't tell whether the YouTube add-on is signed in: %s" % e)
+        threading.Thread(target=self.tell_trouble, args=(kind, cause, offer), daemon=True).start()
+
+    def tell_trouble(self, kind, cause, offer):
+        """The cast was stopped: the TV says why, with Try again (often enough YouTube sends it the next time),
+        and Sign in when the YouTube add-on isn't signed in"""
+        if cause == "start":
+            self.close_failure_box()
+        stopped = text(30108 if cause == "broke" else 30114)
+        name = ADDON.getAddonInfo("name")
+        if not offer:
+            if xbmcgui.Dialog().yesno(name, stopped, nolabel=text(30118), yeslabel=text(30117),
+                                      autoclose=QUESTION_FOR * 1000):
+                self.inbox.put(("again", None, None))
+            return
+        url, asked = offer
+        message = "%s[CR][CR]%s" % (stopped, text(30109 if asked else 30110))
+        answer = xbmcgui.Dialog().yesnocustom(name, message, text(30117), nolabel=text(30112),
+                                              yeslabel=text(30111), autoclose=QUESTION_FOR * 1000)
+        if answer == 1:
+            self.log("opening the YouTube add-on's sign-in")
+            xbmc.executebuiltin("RunPlugin(%s)" % url)
+        elif answer == 2:
+            self.inbox.put(("again", None, None))
+
+    def update_progress(self, now):
+        """While a cast starts slowly, or is asked for again: Kodi shows only its spinner, which looks as if it
+        hung. Kodi's small progress bar says what's going on and counts down to when the receiver gives up."""
+        asked = self.player.asked_at
+        if not asked:
+            self.close_progress()
+            return
+        if asked != self.progress_for:
+            self.progress_for = asked
+            self.progress_second = None
+            self.progress_message = self.next_progress_message
+            self.next_progress_message = None
+        waited = max(0.0, now - asked)
+        if not self.progress:
+            if waited < PROGRESS_AFTER and not self.progress_message:
+                return
+            self.progress = xbmcgui.DialogProgressBG()
+            self.progress.create(ADDON.getAddonInfo("name"), self.progress_message or text(30115))
+        second = int(waited)
+        if second == self.progress_second:
+            return
+        self.progress_second = second
+        message = "%s %s" % (self.progress_message or text(30115), text(30116) % max(0, START_TIMEOUT - second))
+        self.progress.update(min(100, int(waited * 100 / START_TIMEOUT)), message=message)
+
+    def close_progress(self):
+        if self.progress:
+            try:
+                self.progress.close()
+            except Exception:
+                pass
+            self.progress = None
+        self.progress_for = None
+        self.progress_message = None
+
+    def close_failure_box(self):
+        """Kodi's own "Playback failed" box, for the cast that didn't start: the TV says what happens instead"""
+        waited = 0.0
+        while waited < FAILURE_BOX_WAIT:
+            if xbmc.getCondVisibility("Window.IsActive(okdialog)"):
+                xbmc.executebuiltin("Dialog.Close(okdialog,true)")
+                return
+            if self.monitor.waitForAbort(0.1):
+                return
+            waited += 0.1
+
     def cannot_play(self, reason, addon_id):
         if reason == "missing":
             title = xbmc.getInfoLabel("System.AddonTitle(%s)" % addon_id) or addon_id
@@ -193,6 +292,8 @@ class Service(object):
             self.receiver.handle(theme, data)
         elif kind == "launch":
             self.receiver.launch(theme)
+        elif kind == "again":
+            self.receiver.try_again()
         elif kind == "state":
             if any(x.connected for x in self.sessions.values()):
                 self.lost_since = None
@@ -224,10 +325,11 @@ class Service(object):
                 now = time.time()
                 if self.receiver and now - last_check >= 1:
                     last_check = now
+                    self.player.check()
                     self.receiver.check()
+                self.update_progress(now)
                 if now - last_tick >= TICK:
                     last_tick = now
-                    self.player.check()
                     if self.receiver:
                         self.receiver.tick()
                     if self.lost_since and not self.told_no_youtube and now - self.lost_since > NO_YOUTUBE_NOTE_AFTER:

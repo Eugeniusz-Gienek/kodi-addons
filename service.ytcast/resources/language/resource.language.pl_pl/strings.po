@@ -110,3 +110,51 @@ msgstr "Aby odtwarzać przesłane filmy, zainstaluj dodatek YouTube albo Tubed"
 msgctxt "#30106"
 msgid "Can't play: %s isn't installed"
 msgstr "Nie można odtworzyć: %s nie jest zainstalowany"
+
+msgctxt "#30107"
+msgid "YouTube stopped sending the video, trying again…"
+msgstr "YouTube przestał wysyłać film, ponowna próba…"
+
+msgctxt "#30108"
+msgid "YouTube stopped sending this video, so it was stopped"
+msgstr "YouTube przestał wysyłać ten film, więc odtwarzanie zostało zatrzymane"
+
+msgctxt "#30109"
+msgid "YouTube asked for a signed-in account for this video, and the YouTube add-on isn't signed in. Sign in now?"
+msgstr "YouTube poprosił o zalogowane konto dla tego filmu, a dodatek YouTube nie jest zalogowany. Zalogować teraz?"
+
+msgctxt "#30110"
+msgid "The YouTube add-on isn't signed in. Sign in now?"
+msgstr "Dodatek YouTube nie jest zalogowany. Zalogować teraz?"
+
+msgctxt "#30111"
+msgid "Sign in"
+msgstr "Zaloguj"
+
+msgctxt "#30112"
+msgid "Not now"
+msgstr "Nie teraz"
+
+msgctxt "#30113"
+msgid "The video didn't start, trying again…"
+msgstr "Film się nie uruchomił, ponowna próba…"
+
+msgctxt "#30114"
+msgid "This video couldn't be started"
+msgstr "Nie udało się uruchomić tego filmu"
+
+msgctxt "#30115"
+msgid "Waiting for YouTube to send the video…"
+msgstr "Oczekiwanie na film z YouTube…"
+
+msgctxt "#30116"
+msgid "at most %d s"
+msgstr "najwyżej %d s"
+
+msgctxt "#30117"
+msgid "Try again"
+msgstr "Spróbuj ponownie"
+
+msgctxt "#30118"
+msgid "Close"
+msgstr "Zamknij"

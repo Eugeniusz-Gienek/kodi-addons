@@ -19,9 +19,10 @@ class Player(object):
     """What the receiver needs from a player. Kodi's is in kodi_player; tests use a fake one.
 
     play() only starts: the player calls Receiver.player_started() once the video plays, or player_failed().
+    again: the same video asked for anew after its stream broke, the broken one to go at once.
     """
 
-    def play(self, video_id, position, theme):
+    def play(self, video_id, position, theme, again=False):
         raise NotImplementedError
 
     def pause(self):
@@ -48,6 +49,14 @@ class Player(object):
 
     def set_volume(self, level, muted):
         raise NotImplementedError
+
+    def stream_broke(self):
+        """Whether the stream of the video playing broke (YouTube stopped sending it); asked about every second"""
+        return False
+
+    def start_failed(self):
+        """Whether the video asked for failed to start; asked about every second while it starts"""
+        return False
 
 
 class Playlist(object):
@@ -152,16 +161,20 @@ def parse_senders(payload):
 
 
 LEAVING_GRACE = 10
+RETRY_BACK = 3  # a video asked for again after its stream broke starts this many seconds before where it broke
 
 
 class Receiver(object):
     """sessions: theme -> session (with .send(messages) and .theme). notify(kind, sender) tells the TV about
-    senders coming and going ("connected"/"disconnected"); log(message, debug=False)."""
+    senders coming and going ("connected"/"disconnected"); trouble(kind, cause) about a cast that broke ("broke")
+    or didn't start ("start"): "retrying", then "stopped" if the second try fails too; log(message, debug=False).
+    One second try per cast, whatever went wrong."""
 
-    def __init__(self, player, sessions, notify=None, log=None):
+    def __init__(self, player, sessions, notify=None, log=None, trouble=None):
         self.player = player
         self.sessions = sessions
         self.notify = notify or (lambda kind, sender: None)
+        self.trouble = trouble or (lambda kind, cause: None)
         self.log = log or (lambda message, debug=False: None)
         self.playlist = Playlist()
         self.status = p.IDLE
@@ -174,6 +187,10 @@ class Receiver(object):
         self.starting = set(sessions)  # sessions whose first loungeStatus is still to come
         self._previous = None
         self._loading_at = None
+        self._retried = None  # the video asked for again after it broke or didn't start: once per cast
+        self._retry_cause = None
+        self._asked_position = 0
+        self._stopped = None  # (video, position) the receiver stopped after the second try: for Try again
 
     # State
 
@@ -386,7 +403,8 @@ class Receiver(object):
         self.leaving = (self.clock() + LEAVING_GRACE, sender)
 
     def check(self):
-        """Called often (about every second): a goodbye whose grace has run out stops the video"""
+        """Called often (about every second): a goodbye whose grace has run out stops the video, and a stream
+        that broke is asked for again, once"""
         if self.leaving is not None and self.clock() >= self.leaving[0]:
             sender = self.leaving[1]
             self.leaving = None
@@ -394,6 +412,40 @@ class Receiver(object):
                 self.log("%s didn't come back: stopping" % sender.name)
                 self.notify("disconnected", sender)
                 self._reset()
+        if self.status == p.PLAYING and self.player.stream_broke():  # paused: once it plays on
+            self._broke()
+        elif self.status == p.LOADING and self.player.start_failed():
+            self.player_failed(retry=True)
+
+    def _second_try(self, cause, position):
+        """Asks for the video once more, if it hasn't been yet: True when it did"""
+        video = self.playlist.current
+        if not video or self._retried == _key(video):
+            return False
+        self._retried = _key(video)
+        self._retry_cause = cause
+        self.trouble("retrying", cause)
+        self._play(video, position, again=True)
+        return True
+
+    def _broke(self):
+        position = max(0, int(self.player.position()) - RETRY_BACK)
+        video_id = (self.playlist.current or {}).get("id", "the video")
+        self.log("YouTube stopped sending %s at %d s" % (video_id, position))
+        if not self._second_try("broke", position):
+            self.log("stopping %s: it broke on the second try too" % video_id)
+            self._stop()
+            self._stopped = (_key(self.playlist.current), position)
+            self.trouble("stopped", self._retry_cause or "broke")
+
+    def try_again(self):
+        """Try again on the TV, after the receiver stopped a cast: from where it stopped, as a new cast (with a
+        second try of its own). Nothing when something else was cast since."""
+        stopped, self._stopped = self._stopped, None
+        video = self.playlist.current
+        if stopped and video and self.status == p.STOPPED and stopped[0] == _key(video):
+            self.log("trying %s again, as asked on the TV" % video["id"])
+            self._play(video, stopped[1])
 
     def _playlist(self, theme, aid, name, data):
         before = _key(self.playlist.current)
@@ -420,11 +472,19 @@ class Receiver(object):
 
     # Playing
 
-    def _play(self, video, position, aid=None):
+    def _play(self, video, position, aid=None, again=False):
         self.log("playing %s from %d s" % (video["id"], position))
+        self._asked_position = position
+        self._stopped = None
+        if not again:
+            self._retried = None
+            self._retry_cause = None
         self._set_status(p.LOADING, aid)
         try:
-            self.player.play(video["id"], position, video.get("theme") or self.active)
+            if again:
+                self.player.play(video["id"], position, video.get("theme") or self.active, again=True)
+            else:
+                self.player.play(video["id"], position, video.get("theme") or self.active)
         except Exception as e:
             self.log("can't play: %s" % e)
             self._set_status(p.STOPPED, aid)
@@ -479,10 +539,16 @@ class Receiver(object):
         if self.status in (p.LOADING, p.STOPPED, p.PAUSED):
             self._set_status(p.PLAYING)
 
-    def player_failed(self):
-        if self.status == p.LOADING:
-            self.log("the video didn't start")
-            self._set_status(p.STOPPED)
+    def player_failed(self, retry=False):
+        """retry: Kodi says it couldn't play it (not just a start that never came), worth a second try"""
+        if self.status != p.LOADING:
+            return
+        self.log("the video didn't start")
+        if retry and self._second_try("start", self._asked_position):
+            return
+        self._set_status(p.STOPPED)
+        self._stopped = (_key(self.playlist.current), self._asked_position)
+        self.trouble("stopped", self._retry_cause or "start")  # the TV says why
 
     def player_paused(self):
         if self.status == p.PLAYING:

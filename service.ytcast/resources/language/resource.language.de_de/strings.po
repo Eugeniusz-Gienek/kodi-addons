@@ -110,3 +110,51 @@ msgstr "Zum Abspielen das YouTube-Add-on oder Tubed installieren"
 msgctxt "#30106"
 msgid "Can't play: %s isn't installed"
 msgstr "Kann nicht abspielen: %s ist nicht installiert"
+
+msgctxt "#30107"
+msgid "YouTube stopped sending the video, trying again…"
+msgstr "YouTube hat aufgehört, das Video zu senden, neuer Versuch …"
+
+msgctxt "#30108"
+msgid "YouTube stopped sending this video, so it was stopped"
+msgstr "YouTube hat aufgehört, dieses Video zu senden, daher wurde die Wiedergabe beendet"
+
+msgctxt "#30109"
+msgid "YouTube asked for a signed-in account for this video, and the YouTube add-on isn't signed in. Sign in now?"
+msgstr "YouTube hat für dieses Video ein angemeldetes Konto verlangt, und das YouTube-Add-on ist nicht angemeldet. Jetzt anmelden?"
+
+msgctxt "#30110"
+msgid "The YouTube add-on isn't signed in. Sign in now?"
+msgstr "Das YouTube-Add-on ist nicht angemeldet. Jetzt anmelden?"
+
+msgctxt "#30111"
+msgid "Sign in"
+msgstr "Anmelden"
+
+msgctxt "#30112"
+msgid "Not now"
+msgstr "Nicht jetzt"
+
+msgctxt "#30113"
+msgid "The video didn't start, trying again…"
+msgstr "Das Video ist nicht gestartet, neuer Versuch …"
+
+msgctxt "#30114"
+msgid "This video couldn't be started"
+msgstr "Dieses Video konnte nicht gestartet werden"
+
+msgctxt "#30115"
+msgid "Waiting for YouTube to send the video…"
+msgstr "Warten auf das Video von YouTube …"
+
+msgctxt "#30116"
+msgid "at most %d s"
+msgstr "höchstens %d s"
+
+msgctxt "#30117"
+msgid "Try again"
+msgstr "Erneut versuchen"
+
+msgctxt "#30118"
+msgid "Close"
+msgstr "Schließen"

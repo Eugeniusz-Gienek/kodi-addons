@@ -17,7 +17,7 @@ from urllib.parse import parse_qs, urlsplit
 ADDON = os.path.join(os.path.dirname(__file__), "..", "service.ytcast")
 sys.path.insert(0, os.path.join(ADDON, "resources", "lib"))
 from ytcast import protocol as p  # noqa: E402
-from ytcast import audio, dial, lounge, receiver, ssdp, store  # noqa: E402
+from ytcast import account, audio, dial, lounge, receiver, ssdp, store, watch  # noqa: E402
 
 
 # Protocol
@@ -129,9 +129,18 @@ class FakePlayer(receiver.Player):
         self.calls = []
         self.level, self.muted = 50, False
         self.pos = 0.0
+        self.broke = False
+        self.didnt_start = False
 
-    def play(self, video_id, position, theme):
-        self.calls.append(("play", video_id, position, theme))
+    def play(self, video_id, position, theme, again=False):
+        self.calls.append(("play again" if again else "play", video_id, position, theme))
+        self.broke = self.didnt_start = False
+
+    def stream_broke(self):
+        return self.broke
+
+    def start_failed(self):
+        return self.didnt_start
 
     def pause(self):
         self.calls.append(("pause",))
@@ -190,7 +199,9 @@ class ReceiverTest(unittest.TestCase):
         self.player = FakePlayer()
         self.sessions = {"cl": FakeSession("cl"), "m": FakeSession("m")}
         self.notes = []
-        self.r = receiver.Receiver(self.player, self.sessions, lambda kind, s: self.notes.append((kind, s.name)))
+        self.troubles = []
+        self.r = receiver.Receiver(self.player, self.sessions, lambda kind, s: self.notes.append((kind, s.name)),
+                                   trouble=lambda kind, cause: self.troubles.append((kind, cause)))
         self.yt = self.sessions["cl"]
         self.r.handle("cl", [status("cl", [])])
         self.r.handle("m", [status("m", [])])
@@ -266,6 +277,112 @@ class ReceiverTest(unittest.TestCase):
         self.r.player_ended()
         self.assertEqual(self.r.status, p.STOPPED)
         self.assertEqual(self.yt.sent[0].payload["state"], p.STOPPED)
+
+    def test_stream_breaks(self):
+        """YouTube stops sending the video: it's asked for again from a little before, once; then it stops"""
+        self.connect()
+        self.set_playlist()
+        self.r.player_started()
+        self.r.check()
+        self.assertEqual(self.troubles, [])
+        self.player.pos, self.player.broke = 58.7, True
+        self.yt.sent = []
+        self.r.check()
+        self.assertEqual(self.player.calls[-1], ("play again", "v1", 55, "cl"))
+        self.assertEqual(self.troubles, [("retrying", "broke")])
+        self.assertEqual(self.yt.sent[0].payload["state"], p.LOADING)
+        self.r.check()  # still starting: nothing more
+        self.assertEqual(len(self.player.calls), 2)
+        self.r.player_started()
+        self.assertEqual(self.r.status, p.PLAYING)
+        self.player.pos, self.player.broke = 70.0, True
+        self.yt.sent = []
+        self.r.check()
+        self.assertEqual(self.player.calls[-1], ("stop",))
+        self.assertEqual(self.troubles, [("retrying", "broke"), ("stopped", "broke")])
+        self.assertEqual(self.r.status, p.STOPPED)
+        self.assertEqual(self.yt.sent[-1].payload["state"], p.STOPPED)
+        # The next video cast gets its own second chance
+        self.r.handle("cl", [p.Message("next", None, 9)])
+        self.r.player_started()
+        self.player.pos, self.player.broke = 30.0, True
+        self.r.check()
+        self.assertEqual(self.player.calls[-1], ("play again", "v2", 27, "cl"))
+        # Paused, it waits until it plays on; stopped, nothing is checked
+        self.r.player_started()
+        self.r.handle("cl", [p.Message("pause", None, 10)])
+        self.player.broke = True
+        self.r.check()
+        self.assertEqual(self.player.calls[-1], ("pause",))
+        self.r.handle("cl", [p.Message("play", None, 11)])
+        self.r.check()
+        self.assertEqual(self.player.calls[-1], ("stop",))
+        self.assertEqual(self.troubles, [("retrying", "broke"), ("stopped", "broke")] * 2)
+        self.r.handle("cl", [p.Message("stopVideo", None, 12)])
+        self.r.check()
+        self.assertEqual(len(self.troubles), 4)
+
+    def test_second_try_doesnt_start(self):
+        self.connect()
+        self.set_playlist()
+        self.r.player_failed()  # no start within the time allowed: nothing more to try, the TV says so
+        self.assertEqual(self.troubles, [("stopped", "start")])
+        self.assertEqual(self.r.status, p.STOPPED)
+        self.troubles = []
+        self.set_playlist(video="v2", index=1)
+        self.r.player_started()
+        self.player.broke = True
+        self.r.check()
+        self.assertEqual(self.troubles, [("retrying", "broke")])
+        self.player.didnt_start = True
+        self.r.check()
+        self.assertEqual(self.troubles, [("retrying", "broke"), ("stopped", "broke")])
+        self.assertEqual(self.r.status, p.STOPPED)
+
+    def test_try_again_on_the_tv(self):
+        self.connect()
+        self.set_playlist()
+        self.r.player_started()
+        self.player.pos, self.player.broke = 58.0, True
+        self.r.check()
+        self.r.player_started()
+        self.player.pos, self.player.broke = 60.0, True
+        self.r.check()
+        self.assertEqual(self.r.status, p.STOPPED)
+        self.r.try_again()  # from where it stopped, as a new cast
+        self.assertEqual(self.player.calls[-1], ("play", "v1", 57, "cl"))
+        self.assertEqual(self.r.status, p.LOADING)
+        self.player.didnt_start = True
+        self.r.check()
+        self.assertEqual(self.player.calls[-1], ("play again", "v1", 57, "cl"))  # with a second try of its own
+        self.r.player_failed(retry=True)
+        self.assertEqual(self.r.status, p.STOPPED)
+        self.set_playlist(video="v2", index=1)  # something else cast since: the button does nothing
+        self.r.try_again()
+        self.assertEqual(self.player.calls[-1], ("play", "v2", 0, "cl"))
+        self.r.try_again()
+        self.assertEqual(self.player.calls[-1], ("play", "v2", 0, "cl"))
+
+    def test_doesnt_start(self):
+        """Kodi couldn't open the video: asked for again once, from where the phone asked"""
+        self.connect()
+        self.set_playlist(at="40")
+        self.r.check()
+        self.player.didnt_start = True
+        self.r.check()
+        self.assertEqual(self.player.calls[-1], ("play again", "v1", 40, "cl"))
+        self.assertEqual(self.troubles, [("retrying", "start")])
+        self.assertEqual(self.r.status, p.LOADING)
+        self.r.player_failed(retry=True)  # Kodi's own error, the second time
+        self.assertEqual(self.troubles, [("retrying", "start"), ("stopped", "start")])
+        self.assertEqual(self.r.status, p.STOPPED)
+        self.assertEqual([m.payload["state"] for m in self.yt.sent if m.name == "onStateChange"][-1], p.STOPPED)
+        # The next video has a second try of its own, and it plays
+        self.r.handle("cl", [p.Message("next", None, 9)])
+        self.r.player_failed(retry=True)
+        self.r.player_started()
+        self.assertEqual(self.r.status, p.PLAYING)
+        self.assertEqual(self.troubles[-1], ("retrying", "start"))
 
     def test_update_playlist(self):
         self.connect()
@@ -757,6 +874,160 @@ class SsdpTest(unittest.TestCase):
 
 
 # The add-on's files
+
+
+# Kodi's log and the YouTube add-on's sign-in
+
+
+SIGN_IN = ("2026-12-24 12:21:51.182 T:2133 warning <general>: [plugin.video.youtube] player_client:1806(load_stream_info)\n"
+           "                                                   Failed to retrieve stream info\n"
+           "                                                   Reason:        'Please sign in'\n")
+FAILED = ("2026-12-24 12:21:53.488 T:2133   error <general>: AddOnLog: inputstream.adaptive: [AS-131] Download failed, "
+          "HTTP error 403: http://127.0.0.1:50152/youtube/stream?itag=140\n")
+RETRYING = ("2026-12-24 12:21:53.989 T:2133 warning <general>: AddOnLog: inputstream.adaptive: [AS-131] Segment download "
+            "failed, attempt 2...\n")
+STALLED = "2026-12-24 12:22:41.660 T:2133    info <general>: CVideoPlayerAudio::Process - stream stalled\n"
+ADRIFT = "2026-12-24 13:09:48.875 T:969   warning <general>: ActiveAE - large audio sync error: -1012.183617\n"
+OTHER = "2026-12-24 12:22:42.000 T:936      info <general>: GLES: Selecting single pass rendering\n"
+URL = "plugin://plugin.video.youtube/play/?video_id=dQw4w9WgXcQ"
+NOT_OPENED = ("2026-12-24 13:21:11.802 T:3054   error <general>: CVideoPlayer::OpenInputStream - error opening [%s]\n")
+
+
+class WatchTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.path = os.path.join(self.tmp, "kodi.log")
+        self.write("Starting Kodi\n" + FAILED + STALLED, "w")  # before the cast: not its business
+        self.w = watch.StreamWatch(watch.LogTail(self.path))
+
+    def tearDown(self):
+        import shutil
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def write(self, text, mode="a"):
+        with open(self.path, mode, encoding="utf-8") as f:
+            f.write(text)
+
+    def test_broke(self):
+        self.assertFalse(self.w.poll())  # not started
+        self.w.start()
+        self.assertFalse(self.w.poll())
+        self.write(SIGN_IN + OTHER)
+        self.assertFalse(self.w.poll())
+        self.assertTrue(self.w.sign_in_asked)
+        self.write(FAILED + RETRYING + OTHER)
+        self.assertFalse(self.w.poll())
+        self.write(STALLED[:40])  # half a line so far
+        self.assertFalse(self.w.poll())
+        self.write(STALLED[40:])
+        self.assertTrue(self.w.poll())
+        self.w.start(again=True)  # the same video asked for again
+        self.assertFalse(self.w.poll())
+        self.assertTrue(self.w.sign_in_asked)
+        self.w.start()  # the next video
+        self.assertFalse(self.w.poll())
+        self.assertFalse(self.w.sign_in_asked)
+
+    def test_gave_up_on_a_piece(self):
+        """A failed try with no next attempt after it: InputStream Adaptive gave up, the stream has ended"""
+        now = [100.0]
+        w = watch.StreamWatch(watch.LogTail(self.path), clock=lambda: now[0])
+        w.start()
+        self.write(FAILED)
+        self.assertFalse(w.poll())
+        now[0] += 1
+        self.write(RETRYING)  # half a second after the failure: still trying
+        self.assertFalse(w.poll())
+        now[0] += 10
+        self.assertFalse(w.poll())  # the next try can take a while (20 s to time out)
+        self.write(FAILED)
+        self.assertFalse(w.poll())
+        now[0] += 2
+        self.assertFalse(w.poll())
+        now[0] += 1
+        self.assertTrue(w.poll())
+        w.start(again=True)
+        self.assertFalse(w.poll())
+
+    def test_didnt_start(self):
+        self.w.start(URL)
+        self.write(NOT_OPENED % (URL + "&seek=9"))  # not this cast
+        self.w.poll()
+        self.assertFalse(self.w.start_failed)
+        self.write(NOT_OPENED % URL)
+        self.w.poll()
+        self.assertTrue(self.w.start_failed)
+        self.w.start(URL, again=True)
+        self.assertFalse(self.w.start_failed)
+
+    def test_sound_adrift(self):
+        now = [100.0]
+        w = watch.StreamWatch(watch.LogTail(self.path), clock=lambda: now[0])
+        w.start()
+        self.write(ADRIFT * 50)  # no pieces missing: not this add-on's business
+        self.assertFalse(w.poll())
+        self.write(FAILED + RETRYING + ADRIFT * 19)
+        self.assertFalse(w.poll())
+        self.write(ADRIFT)
+        self.assertTrue(w.poll())
+
+    def test_stall_alone_is_a_slow_network(self):
+        self.w.start()
+        self.write(STALLED + OTHER)
+        self.assertFalse(self.w.poll())
+        self.write(FAILED)
+        self.assertFalse(self.w.poll())
+
+    def test_kodi_started_again(self):
+        self.w.start()
+        os.replace(self.path, self.path + ".old")  # as Kodi does: kodi.old.log, and a new kodi.log
+        self.write("Starting Kodi\n" + FAILED + STALLED, "w")
+        self.assertTrue(self.w.poll())
+        self.w.start()
+        self.write("Kodi\n" + FAILED + STALLED, "w")  # shorter than where it was
+        self.assertTrue(self.w.poll())
+
+    def test_no_log(self):
+        w = watch.StreamWatch(watch.LogTail(os.path.join(self.tmp, "none.log")))
+        w.start()
+        self.assertFalse(w.poll())
+        self.assertFalse(watch.StreamWatch(watch.LogTail(None)).poll())
+
+
+class AccountTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+
+    def tearDown(self):
+        import shutil
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def save(self, name, data):
+        with open(os.path.join(self.tmp, name), "w", encoding="utf-8") as f:
+            f.write(data if isinstance(data, str) else json.dumps(data))
+
+    def test_version_7(self):
+        self.assertIs(account.signed_in("7.4.4", self.tmp), False)  # never used
+        user = {"access_token": "", "refresh_token": "", "token_expires": -1, "id": "x"}
+        self.save("access_manager.json", {"access_manager": {"current_user": 0, "users": {"0": user}}})
+        self.assertIs(account.signed_in("7.4.4", self.tmp), False)
+        user["refresh_token"] = "|tv-token||"
+        self.save("access_manager.json", {"access_manager": {"current_user": "0", "users": {"0": user}}})
+        self.assertIs(account.signed_in("7.4.4", self.tmp), True)
+        self.save("access_manager.json", {"access_manager": {"current_user": 1, "users": {"0": user}}})
+        self.assertIs(account.signed_in("7.4.4", self.tmp), False)
+        self.save("access_manager.json", "{not json")
+        self.assertIsNone(account.signed_in("7.4.4", self.tmp))
+        self.assertEqual(account.sign_in_url("7.4.4"), "plugin://plugin.video.youtube/sign/in/")
+        self.assertEqual(account.sign_in_url(""), "plugin://plugin.video.youtube/sign/in/")
+
+    def test_version_8(self):
+        self.assertIs(account.signed_in("8.0.0~beta21", self.tmp), False)
+        self.save("accounts.json", {"accounts": {"a1": {"name": "Me", "refresh_token": "r"}}, "active": None})
+        self.assertIs(account.signed_in("8.0.0~beta21", self.tmp), False)
+        self.save("accounts.json", {"accounts": {"a1": {"name": "Me", "refresh_token": "r"}}, "active": "a1"})
+        self.assertIs(account.signed_in("8.0.0~beta21", self.tmp), True)
+        self.assertEqual(account.sign_in_url("8.0.0~beta21"), "plugin://plugin.video.youtube/account/sign_in")
 
 
 class AddonFilesTest(unittest.TestCase):

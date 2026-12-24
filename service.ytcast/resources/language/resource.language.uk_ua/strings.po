@@ -110,3 +110,51 @@ msgstr "Щоб відтворювати трансляції, встановіт
 msgctxt "#30106"
 msgid "Can't play: %s isn't installed"
 msgstr "Не вдається відтворити: %s не встановлено"
+
+msgctxt "#30107"
+msgid "YouTube stopped sending the video, trying again…"
+msgstr "YouTube перестав надсилати відео, повторна спроба…"
+
+msgctxt "#30108"
+msgid "YouTube stopped sending this video, so it was stopped"
+msgstr "YouTube перестав надсилати це відео, тож відтворення зупинено"
+
+msgctxt "#30109"
+msgid "YouTube asked for a signed-in account for this video, and the YouTube add-on isn't signed in. Sign in now?"
+msgstr "YouTube попросив обліковий запис із виконаним входом для цього відео, а в доповненні YouTube вхід не виконано. Увійти зараз?"
+
+msgctxt "#30110"
+msgid "The YouTube add-on isn't signed in. Sign in now?"
+msgstr "У доповненні YouTube вхід не виконано. Увійти зараз?"
+
+msgctxt "#30111"
+msgid "Sign in"
+msgstr "Увійти"
+
+msgctxt "#30112"
+msgid "Not now"
+msgstr "Не зараз"
+
+msgctxt "#30113"
+msgid "The video didn't start, trying again…"
+msgstr "Відео не запустилося, повторна спроба…"
+
+msgctxt "#30114"
+msgid "This video couldn't be started"
+msgstr "Не вдалося запустити це відео"
+
+msgctxt "#30115"
+msgid "Waiting for YouTube to send the video…"
+msgstr "Очікування відео з YouTube…"
+
+msgctxt "#30116"
+msgid "at most %d s"
+msgstr "щонайбільше %d с"
+
+msgctxt "#30117"
+msgid "Try again"
+msgstr "Спробувати ще раз"
+
+msgctxt "#30118"
+msgid "Close"
+msgstr "Закрити"

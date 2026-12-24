@@ -58,6 +58,14 @@ MIT licensed, as is this add-on).
   player is swiped down to the small one; a phone that only went to sleep leaves it playing
 - casts play YouTube's original audio, even where the YouTube add-on would start a translated (dubbed) track;
   a setting leaves that to the add-on instead, and a track picked in the phone's app is followed
+- a cast that doesn't start, or that YouTube stops sending partway (it refuses the rest; the picture freezes or
+  breaks up, the sound stutters), is asked for again, once; if that fails too it's stopped, and the TV says so in
+  place of Kodi's "Playback failed" box, with Try again (YouTube may send it the next time, for a while at least),
+  and the YouTube add-on's sign-in when it isn't signed in. Nothing tells other add-ons about it, so while its own
+  video plays the receiver reads Kodi's log: for the address Kodi couldn't open, and for InputStream Adaptive
+  giving up on a piece of the stream, usually seconds before it shows; with the YouTube add-on and Tubed alike
+- while a cast takes longer than a few seconds to start, or is asked for again, a small progress bar says so and
+  counts down to the minute after which the receiver gives up: Kodi's own spinner alone looks as if it hung
 - YouTube's own autoplay of related videos isn't there; the queue is
 
 Settings → *Detailed log* writes every step to Kodi's log, for when something doesn't work.

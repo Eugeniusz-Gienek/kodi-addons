@@ -17,7 +17,7 @@ import types
 import unittest
 
 sys.path.insert(0, os.path.dirname(__file__))
-from test_ytcast import ADDON, FakeYouTube, device, wait_for  # noqa: E402
+from test_ytcast import ADDON, FAILED, NOT_OPENED, SIGN_IN, STALLED, FakeYouTube, device, wait_for  # noqa: E402
 
 
 class Kodi(object):
@@ -40,6 +40,12 @@ class Kodi(object):
         self.data = data
         self.log = []
         self.playing = False
+        self.questions = []
+        self.answer = True  # Try again (yes), with the YouTube add-on signed in
+        self.custom_answer = 1  # Sign in (1), Not now (0), Try again (2)
+        self.builtins = []
+        self.failure_box = False  # Kodi's "Playback failed"
+        self.progress = []  # what Kodi's small progress bar showed: (percent, message), None when closed
 
     def modules(self):
         kodi = self
@@ -80,6 +86,8 @@ class Kodi(object):
                 kodi.player_calls.append(("seek", t))
 
         def cond(text):
+            if text == "Window.IsActive(okdialog)":
+                return kodi.failure_box
             for addon in ("plugin.video.youtube", "plugin.video.tubed"):
                 if addon in text:
                     return addon in kodi.addons
@@ -105,7 +113,14 @@ class Kodi(object):
         xbmc.Monitor = Monitor
         xbmc.Player = Player
         xbmc.getCondVisibility = cond
-        xbmc.getInfoLabel = lambda label: "Kodi" if label == "System.FriendlyName" else ""
+        xbmc.getInfoLabel = lambda label: {"System.FriendlyName": "Kodi",
+                                           "System.AddonVersion(plugin.video.youtube)": "7.4.4"}.get(label, "")
+        def builtin(command):
+            kodi.builtins.append(command)
+            if command.startswith("Dialog.Close(okdialog"):
+                kodi.failure_box = False
+
+        xbmc.executebuiltin = builtin
         xbmc.executeJSONRPC = rpc
         xbmc.ISO_639_2 = 1
         xbmc.convertLanguage = lambda code, fmt: {"en": "eng", "pl": "pol"}.get(code, code)
@@ -137,9 +152,31 @@ class Kodi(object):
             def notification(self, heading, message, icon=None, time=0):
                 kodi.notes.append(message)
 
+            def yesno(self, heading, message, nolabel="", yeslabel="", autoclose=0):
+                kodi.questions.append((message, yeslabel, nolabel, None))
+                return kodi.answer
+
+            def yesnocustom(self, heading, message, customlabel, nolabel="", yeslabel="", autoclose=0):
+                kodi.questions.append((message, yeslabel, nolabel, customlabel))
+                return kodi.custom_answer
+
         xbmcgui.Dialog = Dialog
+
+        class DialogProgressBG(object):
+            def create(self, heading, message=""):
+                kodi.progress.append((0, message))
+
+            def update(self, percent=0, heading=None, message=None):
+                kodi.progress.append((percent, message))
+
+            def close(self):
+                kodi.progress.append(None)
+
+        xbmcgui.DialogProgressBG = DialogProgressBG
         xbmcvfs = types.ModuleType("xbmcvfs")
-        xbmcvfs.translatePath = lambda path: path
+        places = {"special://logpath": kodi.data,
+                  "special://profile/addon_data/plugin.video.youtube": os.path.join(kodi.data, "youtube")}
+        xbmcvfs.translatePath = lambda path: places.get(path, path)
         return {"xbmc": xbmc, "xbmcaddon": xbmcaddon, "xbmcgui": xbmcgui, "xbmcvfs": xbmcvfs}
 
 
@@ -258,6 +295,140 @@ class ServiceTest(unittest.TestCase):
         goodbyes = [q["theme"] for q, f in yt.sent if f.get("req0__sc") == "loungeScreenDisconnected"]
         self.assertEqual(sorted(goodbyes), ["cl", "m"])
         self.assertFalse(any("Traceback" in line or "failed" in line for line in k.log), k.log)
+
+    def kodi_logs(self, text):
+        with open(os.path.join(self.tmp, "kodi.log"), "a", encoding="utf-8") as f:
+            f.write(text)
+
+    def break_twice(self):
+        """A cast whose stream YouTube stops sending a minute in, twice"""
+        k, yt = self.kodi, self.yt
+        kodi_logs = self.kodi_logs
+        kodi_logs("Starting Kodi\n")
+        self.assertTrue(wait_for(lambda: self.service.receiver is not None and
+                                 all(s.connected for s in self.service.sessions.values()), 10))
+        payload = {"devices": json.dumps([device("p1", "Pixel")]),
+                   "connectionEventDetails": json.dumps({"deviceId": "p1", "ui": "true"})}
+        self.service.receiver.launch("cl")
+        body = json.dumps([[3, ["loungeStatus", payload]], [4, ["setPlaylist", {
+            "listId": "L1", "videoId": "dQw4w9WgXcQ", "currentIndex": "0", "videoIds": "dQw4w9WgXcQ"}]]])
+        yt.push("%d\n%s\n" % (len(body), body))
+        self.assertTrue(wait_for(lambda: k.played))
+        kodi_logs(SIGN_IN)
+        self.service.player.onAVStarted()
+        self.assertTrue(wait_for(lambda: any(f.get("req0_state") == "1" for q, f in yt.sent)))  # playing
+        kodi_logs(FAILED + STALLED)
+        self.assertTrue(wait_for(lambda: len(k.played) == 2))
+        self.assertEqual(k.played[1], "plugin://plugin.video.youtube/play/?video_id=dQw4w9WgXcQ&seek=9")
+        self.assertEqual(k.player_calls, ["stop"])  # the broken picture goes at once
+        self.assertTrue(wait_for(lambda: any(x and "#30107" in x[1] and "#30116 60" in x[1] for x in k.progress)))
+        self.service.player.onPlayBackStopped()  # Kodi's, for the stop: the cast is still on
+        self.service.player.onAVStarted()
+        time.sleep(1.5)
+        self.assertEqual(len(k.played), 2)
+        kodi_logs(FAILED + STALLED)
+        self.assertTrue(wait_for(lambda: k.player_calls == ["stop", "stop"]))
+        self.assertTrue(wait_for(lambda: any(f.get("req0_state") == "4" for q, f in yt.sent)))  # stopped
+        self.assertEqual(len(k.played), 2)
+
+    def test_youtube_stops_sending(self):
+        """Asked for again once, then stopped; the TV offers the YouTube add-on's sign-in, as it isn't signed in
+        and YouTube asked for it"""
+        k = self.kodi
+        self.break_twice()
+        self.assertTrue(wait_for(lambda: k.builtins))
+        self.assertEqual(k.builtins, ["RunPlugin(plugin://plugin.video.youtube/sign/in/)"])
+        self.assertEqual(len(k.questions), 1)
+        message, yes, no, again = k.questions[0]
+        self.assertIn("#30108", message)
+        self.assertIn("#30109", message)
+        self.assertEqual((yes[:6], no[:6], again[:6]), ("#30111", "#30112", "#30117"))
+        self.assertEqual(len(k.played), 2)
+        self.assertFalse(any("Traceback" in line or "failed" in line for line in k.log), k.log)
+
+    def test_youtube_stops_sending_try_again(self):
+        """Try again on the TV: the video plays again from where it stopped"""
+        k = self.kodi
+        k.custom_answer = 2
+        self.break_twice()
+        self.assertTrue(wait_for(lambda: len(k.played) == 3))
+        self.assertEqual(k.played[2], "plugin://plugin.video.youtube/play/?video_id=dQw4w9WgXcQ&seek=9")
+        self.assertEqual(k.builtins, [])
+        self.assertTrue(wait_for(lambda: any(f.get("req0_state") == "3" for q, f in self.yt.sent[-3:])))  # loading
+
+    def test_youtube_stops_sending_signed_in(self):
+        """Signed in already: the TV says what happened, with Try again"""
+        k = self.kodi
+        k.answer = False
+        os.makedirs(os.path.join(self.tmp, "youtube"))
+        with open(os.path.join(self.tmp, "youtube", "access_manager.json"), "w", encoding="utf-8") as f:
+            json.dump({"access_manager": {"current_user": 0, "users": {"0": {"refresh_token": "tv|||"}}}}, f)
+        self.break_twice()
+        self.assertTrue(wait_for(lambda: k.questions))
+        message, yes, no, again = k.questions[0]
+        self.assertIn("#30108", message)
+        self.assertNotIn("#30109", message)  # no sign-in words
+        self.assertNotIn("#30110", message)
+        self.assertEqual((yes[:6], no[:6], again), ("#30117", "#30118", None))
+        time.sleep(1.5)
+        self.assertEqual((len(k.played), k.builtins), (2, []))
+        self.assertFalse(any("Traceback" in line or "failed" in line for line in k.log), k.log)
+
+    def test_doesnt_start(self):
+        """The YouTube add-on doesn't hand the video over in time, twice: Kodi's "Playback failed" box makes way
+        for the receiver's own words and the sign-in question"""
+        k, yt = self.kodi, self.yt
+        self.kodi_logs("Starting Kodi\n")
+        self.assertTrue(wait_for(lambda: self.service.receiver is not None and
+                                 all(s.connected for s in self.service.sessions.values()), 10))
+        payload = {"devices": json.dumps([device("p1", "Pixel")]),
+                   "connectionEventDetails": json.dumps({"deviceId": "p1", "ui": "true"})}
+        self.service.receiver.launch("cl")
+        body = json.dumps([[3, ["loungeStatus", payload]], [4, ["setPlaylist", {
+            "listId": "L1", "videoId": "dQw4w9WgXcQ", "currentIndex": "0", "videoIds": "dQw4w9WgXcQ",
+            "currentTime": "40"}]]])
+        yt.push("%d\n%s\n" % (len(body), body))
+        self.assertTrue(wait_for(lambda: k.played))
+        url = "plugin://plugin.video.youtube/play/?video_id=dQw4w9WgXcQ&seek=40"
+        k.playing = False
+        self.kodi_logs(SIGN_IN + NOT_OPENED % url)
+        k.failure_box = True
+        self.assertTrue(wait_for(lambda: len(k.played) == 2))
+        self.assertEqual(k.played[1], url)
+        self.assertTrue(wait_for(lambda: any(x and "#30113" in x[1] for x in k.progress)))
+        self.assertTrue(wait_for(lambda: not k.failure_box))
+        k.playing = False
+        self.kodi_logs(NOT_OPENED % url)
+        k.failure_box = True
+        self.assertTrue(wait_for(lambda: k.questions))
+        self.assertFalse(k.failure_box)
+        self.assertIn("#30114", k.questions[0][0])
+        self.assertIn("#30109", k.questions[0][0])
+        self.assertTrue(wait_for(lambda: any(f.get("req0_state") == "4" for q, f in yt.sent)))  # stopped
+        self.assertEqual(len(k.played), 2)
+        self.assertFalse(any("Traceback" in line for line in k.log), k.log)
+
+    def test_slow_start(self):
+        """A cast that takes long to start: after a few seconds Kodi's small progress bar counts down, and goes
+        when the video plays"""
+        k, yt = self.kodi, self.yt
+        self.assertTrue(wait_for(lambda: self.service.receiver is not None and
+                                 all(s.connected for s in self.service.sessions.values()), 10))
+        payload = {"devices": json.dumps([device("p1", "Pixel")]),
+                   "connectionEventDetails": json.dumps({"deviceId": "p1", "ui": "true"})}
+        self.service.receiver.launch("cl")
+        body = json.dumps([[3, ["loungeStatus", payload]], [4, ["setPlaylist", {
+            "listId": "L1", "videoId": "dQw4w9WgXcQ", "currentIndex": "0", "videoIds": "dQw4w9WgXcQ"}]]])
+        yt.push("%d\n%s\n" % (len(body), body))
+        self.assertTrue(wait_for(lambda: k.played))
+        time.sleep(2)
+        self.assertEqual(k.progress, [])  # most casts start within a few seconds: no bar for those
+        self.service.player.asked_at -= 10  # as if it had been asking for 12 s
+        self.assertTrue(wait_for(lambda: any(x and "#30115" in x[1] and "#30116 48" in x[1] for x in k.progress)))
+        percent = [x[0] for x in k.progress if x][-1]
+        self.assertTrue(18 <= percent <= 22, percent)
+        self.service.player.onAVStarted()
+        self.assertTrue(wait_for(lambda: k.progress[-1] is None))
 
     def test_nothing_to_play_with(self):
         k = self.kodi
