@@ -1,14 +1,18 @@
 # Copyright 2026 Eugeniusz-Gienek
 # Licensed under the MIT License, see LICENSE.txt
-"""Python source without \\N{NAME} escapes in its strings, for Kodi's Python.
+"""Python source rewritten around two traps of Python 3.11 in Kodi, which runs every add-on in an interpreter of
+its own and ends it when the add-on stops. Both come from something kept in C for the whole process, from the
+interpreter that first needed it:
 
-Python 3.11 keeps what it looks the names up with in one pointer for the whole process, into memory of the
-interpreter that first needed it, and resets it only for the main interpreter. Kodi runs every add-on in an
-interpreter of its own and ends it when the add-on stops: the next one to compile a \\N{} escape (a service
-restarted after an update, say) reads freed memory and Kodi crashes. So yt-dlp's source gets each such escape
-written as the code point it names (\\uXXXX or \\UXXXXXXXX), which is the same string, before Kodi compiles it.
-unicodedata.lookup doesn't go through that pointer. Raw strings are left alone: there \\N{} is text (or a
-regular expression's escape, looked up when the expression is compiled, also not through it). Plain Python.
+- \\N{NAME} escapes in strings: what the names are looked up with lives in memory of that interpreter, freed when
+  it ends; the next one to compile such an escape (a service restarted after an update, say) reads freed memory
+  and Kodi crashes. Each escape is written as the code point it names (\\uXXXX or \\UXXXXXXXX), the same string.
+  Raw strings are left alone: there \\N{} is text, or a regular expression's escape, which doesn't go that way.
+- datetime.datetime.strptime: it keeps that interpreter's _strptime module, emptied (all None) when it ends, so
+  every later call fails with "'NoneType' object is not callable" (for every add-on). A call is written as what it
+  does, _strptime._strptime_datetime(the class, ...), with this interpreter's own _strptime.
+
+Plain Python.
 """
 
 import io
@@ -60,12 +64,14 @@ def _strings(text):
     return spans
 
 
-def rewrite(source):
-    """source (bytes) with every \\N{NAME} escape in its non-raw strings written as a code point"""
-    if b"\\N{" not in source:
-        return source
-    encoding = tokenize.detect_encoding(io.BytesIO(source).readline)[0]
-    text = source.decode(encoding)
+def _offsets(text):
+    starts = [0]
+    for line in io.StringIO(text).readlines():
+        starts.append(starts[-1] + len(line))
+    return lambda position: starts[position[0] - 1] + position[1]
+
+
+def _named_escapes(text):
     for start, end, opening in reversed(_strings(text)):
         prefix = re.match(r"[A-Za-z]*", opening).group(0).lower()
         if "r" in prefix or "b" in prefix:
@@ -74,4 +80,47 @@ def rewrite(source):
         changed = NAMED.sub(_escape, piece)
         if changed != piece:
             text = text[:start] + changed + text[end:]
+    return text
+
+
+def _strptime_calls(text):
+    """Each call like dt.datetime.strptime(s, f) or datetime.strptime(s, f), in code (not strings or comments),
+    as __import__('_strptime')._strptime_datetime(dt.datetime, s, f)"""
+    offset = _offsets(text)
+    skip = (tokenize.NL, tokenize.NEWLINE, tokenize.COMMENT, tokenize.INDENT, tokenize.DEDENT)
+    tokens = [t for t in tokenize.generate_tokens(io.StringIO(text).readline) if t.type not in skip]
+
+    def name(i, value=None):
+        return 0 <= i < len(tokens) and tokens[i].type == tokenize.NAME and value in (None, tokens[i].string)
+
+    def op(i, value):
+        return 0 <= i < len(tokens) and tokens[i].type == tokenize.OP and tokens[i].string == value
+
+    calls = []
+    for i in range(len(tokens)):
+        if not (name(i, "strptime") and op(i - 1, ".") and name(i - 2, "datetime") and op(i + 1, "(")):
+            continue
+        first = i - 2
+        while op(first - 1, ".") and name(first - 2):
+            first -= 2
+        if op(first - 1, "."):
+            continue  # something like f().datetime: not a plain name to pass along
+        cls = text[offset(tokens[first].start):offset(tokens[i - 2].end)]
+        calls.append((offset(tokens[first].start), offset(tokens[i + 1].end), cls))
+    for start, end, cls in reversed(calls):
+        text = text[:start] + "__import__('_strptime')._strptime_datetime(%s, " % cls + text[end:]
+    return text
+
+
+def rewrite(source):
+    """source (bytes) with \\N{NAME} escapes in its non-raw strings written as code points and datetime's
+    strptime calls made through this interpreter's own _strptime"""
+    if b"\\N{" not in source and b"strptime" not in source:
+        return source
+    encoding = tokenize.detect_encoding(io.BytesIO(source).readline)[0]
+    text = source.decode(encoding)
+    if "\\N{" in text:
+        text = _named_escapes(text)
+    if "strptime" in text:
+        text = _strptime_calls(text)
     return text.encode(encoding)

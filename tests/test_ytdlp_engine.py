@@ -148,6 +148,8 @@ class YoutubeDL(object):
 INFO = %r
 VERSION = %r
 COMMA = ', '.join(['a', 'b']).replace(',', '\\N{FULLWIDTH COMMA}')
+import datetime as dt
+DAY = dt.datetime.strptime('20261224', '%%Y%%m%%d').strftime('%%d.%%m.%%Y')
 '''
 
 
@@ -238,6 +240,34 @@ class SafeSourceTest(unittest.TestCase):
         self.assertEqual(safe_source.rewrite(unknown), unknown)
         self.assertEqual(safe_source.rewrite(b"x = 1\n"), b"x = 1\n")
 
+    def test_strptime(self):
+        """datetime's strptime through this interpreter's _strptime: the same results; nothing else touched"""
+        source = (
+            "import datetime\n"
+            "import datetime as dt\n"
+            "import time\n"
+            "from datetime import datetime as DT\n"
+            "a = dt.datetime.strptime('2026-12-24 18:02:07.5+0100', '%Y-%m-%d %H:%M:%S.%f%z')\n"
+            "b = datetime.datetime.strptime(\n    '24.12.2026', '%d.%m.%Y')  # datetime.datetime.strptime(x)\n"
+            "c = 'dt.datetime.strptime(x, y)'\n"
+            "d = time.strptime('2026', '%Y')\n"
+            "class Holder:\n    datetime = dt.datetime\n"
+            "def holder():\n    return Holder\n"
+            "e = holder().datetime.strptime('2026', '%Y')\n"
+            "f = Holder.datetime.strptime('7', '%H')\n")
+        before, after = {}, {}
+        exec(compile(source, "before", "exec"), before)
+        rewritten = safe_source.rewrite(source.encode()).decode()
+        exec(compile(rewritten, "after", "exec"), after)
+        for key in "abcdef":
+            self.assertEqual(after[key], before[key], key)
+        self.assertEqual(rewritten.count("_strptime_datetime("), 3)  # a, b and f
+        self.assertIn("__import__('_strptime')._strptime_datetime(dt.datetime, '2026-12-24", rewritten)
+        self.assertIn("c = 'dt.datetime.strptime(x, y)'", rewritten)
+        self.assertIn("# datetime.datetime.strptime(x)", rewritten)
+        self.assertIn("time.strptime('2026', '%Y')", rewritten)
+        self.assertIn("holder().datetime.strptime(", rewritten)
+
     def test_tokens_of_python_3_11(self):
         """Before 3.12 an f-string is one STRING token: the same result from those"""
         import tokenize
@@ -300,8 +330,9 @@ class EngineTest(unittest.TestCase):
         result = e.lookup("dlrQFzLneY4", 1080, False)
         module = sys.modules["yt_dlp"]
         self.assertEqual(module.COMMA, "a\uff0c b")  # from the copy rewritten for Kodi's Python
+        self.assertEqual(module.DAY, "24.12.2026")
         self.assertTrue(module.__file__.startswith(os.path.join(self.tmp, "data", "yt-dlp-")))
-        self.assertIn("-kodi1.zip", module.__file__)
+        self.assertIn("-kodi2.zip", module.__file__)
         options = sys.modules["yt_dlp"].LAST["options"]
         self.assertEqual(sys.modules["yt_dlp"].LAST["url"], "https://www.youtube.com/watch?v=dlrQFzLneY4")
         self.assertEqual(list(options["js_runtimes"]), ["deno"])
@@ -341,7 +372,7 @@ class EngineTest(unittest.TestCase):
         self.assertEqual(sys.modules["yt_dlp"].VERSION, "two")  # the newer one, imported anew
         names = [n for n in os.listdir(e.dir) if n.startswith("yt-dlp-")]
         self.assertEqual(len(names), 2, names)  # the new one and its copy for Kodi's Python; the old ones gone
-        self.assertEqual(len([n for n in names if n.endswith("-kodi1.zip")]), 1, names)
+        self.assertEqual(len([n for n in names if n.endswith("-kodi2.zip")]), 1, names)
         # A failed check keeps what's there
         del self.gh.files[engine.YTDLP_URL + "SHA2-256SUMS"]
         self.now[0] += engine.RUNTIME_EVERY
