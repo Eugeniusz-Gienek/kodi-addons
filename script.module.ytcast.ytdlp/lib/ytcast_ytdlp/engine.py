@@ -12,6 +12,7 @@ publishes none) and are tried once before they're used. Nothing of theirs ships 
 Plain Python, no Kodi: what Kodi provides (folders, log, whether it's Android) comes from the caller.
 """
 
+import contextlib
 import hashlib
 import json
 import os
@@ -145,6 +146,7 @@ class Engine(object):
         self.lock = threading.RLock()
         self.module = None
         self.module_file = None
+        self.saving = 0  # saves using the loaded yt-dlp: a newer one waits until they're done
         for sub in ("bin", "cache", "manifests"):
             os.makedirs(os.path.join(self.dir, sub), exist_ok=True)
         self.state = self._load()
@@ -312,7 +314,7 @@ class Engine(object):
         path = self._ytdlp_path()
         if not path:
             raise EngineError("download", "yt-dlp isn't there yet")
-        if self.module is not None and self.module_file == path:
+        if self.module is not None and (self.module_file == path or self.saving):
             return self.module
         safe = self._kodi_copy(path)
         for name in list(sys.modules):
@@ -355,17 +357,33 @@ class Engine(object):
             raise EngineError("lookup", "can't prepare yt-dlp for Kodi's Python: %s" % e)
         return safe
 
+    def options(self, **more):
+        """yt-dlp's options for this engine (its cache, JavaScript runtime and log), with more"""
+        options = {"quiet": True, "no_warnings": False, "noprogress": True, "noplaylist": True,
+                   "cachedir": os.path.join(self.dir, "cache"),
+                   "js_runtimes": {self.state["runtime"]: {"path": self._runtime_path()}},
+                   "logger": _Logger(self.log)}
+        options.update(more)
+        return options
+
+    @contextlib.contextmanager
+    def using_ytdlp(self):
+        """yt-dlp for something long (a save): lookups go on meanwhile, and a newer yt-dlp is loaded after"""
+        with self.lock:
+            module = self._ytdlp()
+            self.saving += 1
+        try:
+            yield module
+        finally:
+            with self.lock:
+                self.saving -= 1
+
     def lookup(self, video_id, max_height=1080, av1=False):
         """What Kodi plays for a YouTube video: {"path", "mimetype", "headers", "title", "artist", "thumbnail",
         "duration", "live"}. Raises EngineError."""
         with self.lock:
             module = self._ytdlp()
-            options = {
-                "quiet": True, "no_warnings": False, "noprogress": True, "skip_download": True,
-                "noplaylist": True, "cachedir": os.path.join(self.dir, "cache"),
-                "js_runtimes": {self.state["runtime"]: {"path": self._runtime_path()}},
-                "format": format_spec(max_height, av1), "logger": _Logger(self.log),
-            }
+            options = self.options(skip_download=True, format=format_spec(max_height, av1))
             try:
                 with module.YoutubeDL(options) as ydl:
                     info = ydl.extract_info("https://www.youtube.com/watch?v=" + video_id, download=False)

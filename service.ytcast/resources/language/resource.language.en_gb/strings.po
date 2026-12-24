@@ -218,3 +218,167 @@ msgstr ""
 msgctxt "#30124"
 msgid "the download failed, it tries again later"
 msgstr ""
+
+msgctxt "#30130"
+msgid "Saving to the library"
+msgstr ""
+
+msgctxt "#30131"
+msgid "Save with"
+msgstr ""
+
+msgctxt "#30132"
+msgid "This Kodi box"
+msgstr ""
+
+msgctxt "#30133"
+msgid "An mvget server"
+msgstr ""
+
+msgctxt "#30134"
+msgid "Library folder"
+msgstr ""
+
+msgctxt "#30135"
+msgid "Highest quality"
+msgstr ""
+
+msgctxt "#30136"
+msgid "Convert above 1080p to HEVC"
+msgstr ""
+
+msgctxt "#30137"
+msgid "mvget address"
+msgstr ""
+
+msgctxt "#30138"
+msgid "mvget user"
+msgstr ""
+
+msgctxt "#30139"
+msgid "mvget password"
+msgstr ""
+
+msgctxt "#30140"
+msgid "This box: downloaded, converted and tagged here (needs the yt-dlp add-on and ffmpeg). mvget: the link goes to your mvget server, which does it there."
+msgstr ""
+
+msgctxt "#30141"
+msgid "The music video folder of your Kodi library. Saved videos land there named, tagged and with artwork, the way mvtag does it."
+msgstr ""
+
+msgctxt "#30142"
+msgid "Videos are saved in the best quality up to this. 4K takes more space and, when it's converted, more time."
+msgstr ""
+
+msgctxt "#30143"
+msgid "YouTube sends 4K as VP9 or AV1, which many boxes can't play smoothly. The graphics chip converts it to HEVC: a 4-minute 4K video takes about 8 minutes on a Chromebox. The sound stays untouched."
+msgstr ""
+
+msgctxt "#30144"
+msgid "Where your mvget server answers, for example http://aigpt:8765."
+msgstr ""
+
+msgctxt "#30145"
+msgid "The user name and password of mvget's web page."
+msgstr ""
+
+msgctxt "#30146"
+msgid "Save \"%s\" to the library"
+msgstr ""
+
+msgctxt "#30147"
+msgid "Settings"
+msgstr ""
+
+msgctxt "#30150"
+msgid "Save this video to the library?[CR][B]%s[/B]"
+msgstr ""
+
+msgctxt "#30151"
+msgid "Nothing cast is playing right now."
+msgstr ""
+
+msgctxt "#30152"
+msgid "Choose the music video folder of your library"
+msgstr ""
+
+msgctxt "#30153"
+msgid "Saving to the library"
+msgstr ""
+
+msgctxt "#30154"
+msgid "Looking it up"
+msgstr ""
+
+msgctxt "#30155"
+msgid "Downloading the video"
+msgstr ""
+
+msgctxt "#30156"
+msgid "Downloading the sound"
+msgstr ""
+
+msgctxt "#30157"
+msgid "Converting to HEVC"
+msgstr ""
+
+msgctxt "#30158"
+msgid "Packing it into MKV"
+msgstr ""
+
+msgctxt "#30159"
+msgid "Tagging it"
+msgstr ""
+
+msgctxt "#30160"
+msgid "Sent to mvget"
+msgstr ""
+
+msgctxt "#30161"
+msgid "mvget: %s"
+msgstr ""
+
+msgctxt "#30162"
+msgid "Saved to the library: %s"
+msgstr ""
+
+msgctxt "#30163"
+msgid "Saved, have a look at its details: %s"
+msgstr ""
+
+msgctxt "#30164"
+msgid "Kept as %s: no graphics chip for HEVC here."
+msgstr ""
+
+msgctxt "#30165"
+msgid "Saving needs ffmpeg, which isn't installed. Install LibreELEC's ffmpeg tools now?"
+msgstr ""
+
+msgctxt "#30166"
+msgid "Saving needs ffmpeg, which wasn't found."
+msgstr ""
+
+msgctxt "#30167"
+msgid "Not enough free space in the library folder (%s needed)."
+msgstr ""
+
+msgctxt "#30168"
+msgid "Can't save into the library folder: %s"
+msgstr ""
+
+msgctxt "#30169"
+msgid "Already saving a video; %s comes next."
+msgstr ""
+
+msgctxt "#30170"
+msgid "Saving needs Python 3.11 or newer."
+msgstr ""
+
+msgctxt "#30171"
+msgid "mvget couldn't take it: %s"
+msgstr ""
+
+msgctxt "#30172"
+msgid "Couldn't save the video: %s"
+msgstr ""

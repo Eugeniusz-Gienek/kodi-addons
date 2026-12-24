@@ -93,6 +93,52 @@ it first once it's there.
 - a cast takes some seconds to look up (on a Chromebox with a Celeron, about 7); while one plays, the next in the
   queue is looked up, so it starts right away
 - yt-dlp only looks the video up and gets nothing to YouTube's history; no account is used
+- *Automatic* uses it only when InputStream Adaptive is installed too, which it plays through
+
+### Saving casts to the library
+
+While a cast plays, it can be saved into your music video library: from *YouTube Cast Receiver* under *Programs*
+(its small menu has *Save "…" to the library* while a cast plays, and the settings), or from a remote app. Kodi asks
+first, and the first time also for the library folder. A small progress bar shows how far it is, and the TV says
+where it went.
+
+**On this box** (the default; it needs the yt-dlp add-on above, and ffmpeg: on LibreELEC its *ffmpeg tools*, which
+the receiver offers to install):
+
+- yt-dlp gets the best video up to the quality chosen under *Saving to the library* (4K unless changed): SDR first,
+  VP9 before AV1, which few boxes decode; and the best sound in the original language (not a dubbed track, not
+  YouTube's "stable volume" version)
+- video above 1080p, or AV1, becomes HEVC on the graphics chip (VAAPI), which plays smoothly on boxes that stutter on
+  4K VP9: on a Chromebox (Celeron 3865U), 30 seconds of 4K take about a minute; HEVC and up to 1080p VP9 or H.264 are
+  only repacked. The sound is never converted. Without a graphics chip for it, the video stays as YouTube sent it
+- it's then tagged by **mvtag** (included in the yt-dlp add-on): MusicBrainz is asked about the video's own address
+  first (it links many official videos to their recording), then by artist and title, which come from YouTube's
+  details (YouTube Music's artist and track where there are some); the result is named and filed like the rest of the
+  collection (`ARTIST - Title.mkv`, the collection's spellings of artists, guests as "feat."), with a Kodi `.nfo`,
+  YouTube's thumbnail (or a frame, when it's plain) and the cover from the Cover Art Archive
+- Kodi is told straight away: the library is scanned, and cached pictures that changed are dropped
+- the downloads go to a hidden folder in the library folder (the same disk, so nothing is copied twice and the box's
+  own disk isn't filled), and are gone afterwards, also when saving fails or is stopped
+
+mvtag keeps its settings and cache in the yt-dlp add-on's folder:
+`userdata/addon_data/script.module.ytcast.ytdlp/mvtag/`. Its `config.toml` is written on the first save, with
+comments; your own mvtag config (and `files.d/`) can go there as they are. AcoustID needs `fpcalc`, which LibreELEC
+doesn't have, so there the lookups are MusicBrainz's. The first save reads every clip of the folder once (mvtag
+compares the new one with the collection); after that only what changed.
+
+**With mvget**: *Save with: An mvget server* hands the link to an mvget server instead (its address, user and
+password in the settings): a small service that does the same on a stronger machine (converting with NVENC there),
+with mvtag. The receiver uses its API (`POST /api/add`, then `GET /api/jobs`, Basic auth and an `X-Mvget: 1`
+header), and the TV shows its steps.
+
+**For remote apps:** the playing cast is in `Window(Home).Property(ytcast.video_id)` and
+`Window(Home).Property(ytcast.title)` (empty when no cast plays), which `XBMC.GetInfoLabels` reads. Saving is asked
+with `JSONRPC.NotifyAll` and the message `ytcast.save`; with the data `{"confirmed": true}` the TV doesn't ask again:
+
+```json
+{"jsonrpc": "2.0", "id": 1, "method": "JSONRPC.NotifyAll",
+ "params": {"sender": "kinopilot", "message": "ytcast.save", "data": {"confirmed": true}}}
+```
 
 ## Installing the repository
 

@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<addon id="service.ytcast" name="YouTube Cast Receiver" version="0.10.3" provider-name="Eugeniusz-Gienek">
+<addon id="service.ytcast" name="YouTube Cast Receiver" version="0.11.0" provider-name="Eugeniusz-Gienek">
   <requires>
     <import addon="xbmc.python" version="3.0.0"/>
     <import addon="plugin.video.youtube" optional="true"/>
@@ -7,26 +7,31 @@
     <import addon="script.module.ytcast.ytdlp" optional="true"/>
   </requires>
   <extension point="xbmc.service" library="service.py"/>
+  <extension point="xbmc.python.script" library="save.py">
+    <provides>executable</provides>
+  </extension>
   <extension point="xbmc.addon.metadata">
     <summary lang="en_GB">Cast from the YouTube app to Kodi</summary>
     <summary lang="pl_PL">Przesyłanie z aplikacji YouTube do Kodi</summary>
     <summary lang="de_DE">Aus der YouTube-App an Kodi streamen</summary>
     <summary lang="uk_UA">Трансляція з застосунку YouTube на Kodi</summary>
     <description lang="en_GB">Kodi shows up in the cast list of the YouTube and YouTube Music apps on phones and tablets in your network, like a TV does. Pick it, and what you play is played on Kodi; the app stays the remote, with pause, seeking, volume and the queue.
-Kodi plays it with the YouTube add-on or Tubed, whichever is installed, or with yt-dlp when "yt-dlp for YouTube Cast Receiver" is installed too (or the one chosen in the settings).</description>
+Kodi plays it with the YouTube add-on or Tubed, whichever is installed, or with yt-dlp when "yt-dlp for YouTube Cast Receiver" is installed too (or the one chosen in the settings).
+While a cast plays, it can be saved into your music video library: from YouTube Cast Receiver under Programs, or from a remote app such as Kinopilot. On this box (with the yt-dlp add-on and ffmpeg) in the best quality up to 4K, converted to HEVC on the graphics chip when the box needs it, named, tagged and with artwork by mvtag (MusicBrainz); or by your own mvget server.</description>
     <description lang="pl_PL">Kodi pojawia się na liście urządzeń do przesyłania w aplikacjach YouTube i YouTube Music na telefonach i tabletach w twojej sieci, tak jak telewizor. Wybierz je, a to, co włączysz, zagra na Kodi; aplikacja zostaje pilotem: pauza, przewijanie, głośność i kolejka.
-Kodi odtwarza przez dodatek YouTube albo Tubed, zależnie od tego, który jest zainstalowany, albo przez yt-dlp, gdy zainstalowany jest też „yt-dlp for YouTube Cast Receiver” (albo ten wybrany w ustawieniach).</description>
+Kodi odtwarza przez dodatek YouTube albo Tubed, zależnie od tego, który jest zainstalowany, albo przez yt-dlp, gdy zainstalowany jest też „yt-dlp for YouTube Cast Receiver” (albo ten wybrany w ustawieniach).
+Gdy przesłany film gra, można go zapisać do swojej biblioteki teledysków: z YouTube Cast Receiver w Programach albo z aplikacji-pilota, takiej jak Kinopilot. Na tym urządzeniu (z dodatkiem yt-dlp i ffmpeg) w najlepszej jakości do 4K, przekonwertowany do HEVC na układzie graficznym, gdy urządzenie tego potrzebuje, z nazwą, tagami i grafikami od mvtag (MusicBrainz); albo przez twój własny serwer mvget.</description>
     <description lang="de_DE">Kodi erscheint in der Streaming-Liste der Apps YouTube und YouTube Music auf Handys und Tablets in deinem Netzwerk, wie ein Fernseher. Wähle es aus, und was du abspielst, läuft auf Kodi; die App bleibt die Fernbedienung, mit Pause, Spulen, Lautstärke und Warteschlange.
-Kodi spielt es mit dem YouTube-Add-on oder Tubed ab, je nachdem, welches installiert ist, oder mit yt-dlp, wenn auch „yt-dlp for YouTube Cast Receiver“ installiert ist (oder dem in den Einstellungen gewählten).</description>
+Kodi spielt es mit dem YouTube-Add-on oder Tubed ab, je nachdem, welches installiert ist, oder mit yt-dlp, wenn auch „yt-dlp for YouTube Cast Receiver“ installiert ist (oder dem in den Einstellungen gewählten).
+Während ein Cast läuft, kann er in deine Musikvideo-Bibliothek gespeichert werden: über YouTube Cast Receiver unter Programme oder aus einer Fernbedienungs-App wie Kinopilot. Auf diesem Gerät (mit dem yt-dlp-Add-on und ffmpeg) in der besten Qualität bis 4K, auf dem Grafikchip in HEVC umgewandelt, wenn das Gerät es braucht, benannt, getaggt und mit Bildern von mvtag (MusicBrainz); oder von deinem eigenen mvget-Server.</description>
     <description lang="uk_UA">Kodi з'являється у списку пристроїв для трансляції в застосунках YouTube і YouTube Music на телефонах і планшетах у вашій мережі, як телевізор. Виберіть його, і те, що ви вмикаєте, гратиме на Kodi; застосунок лишається пультом: пауза, перемотування, гучність і черга.
-Kodi відтворює через доповнення YouTube або Tubed, залежно від того, яке встановлене, або через yt-dlp, коли встановлено ще й «yt-dlp for YouTube Cast Receiver» (або вибране в налаштуваннях).</description>
+Kodi відтворює через доповнення YouTube або Tubed, залежно від того, яке встановлене, або через yt-dlp, коли встановлено ще й «yt-dlp for YouTube Cast Receiver» (або вибране в налаштуваннях).
+Поки надіслане відео грає, його можна зберегти у свою бібліотеку кліпів: з YouTube Cast Receiver у «Програмах» або з застосунку-пульта, як-от Kinopilot. На цьому пристрої (з додатком yt-dlp і ffmpeg) у найкращій якості до 4K, перетворене на HEVC графічним чипом, коли пристрою це потрібно, з назвою, тегами й зображеннями від mvtag (MusicBrainz); або вашим власним сервером mvget.</description>
     <platform>all</platform>
     <license>MIT</license>
     <source>https://github.com/Eugeniusz-Gienek/kodi-addons</source>
-    <news>0.10.3: stops within the 5 seconds Kodi gives it (as when it is updated): a phone's open connection is closed, and the goodbyes to YouTube go at once and wait 2 seconds at most&#10;0.10.2: the manifest of a yt-dlp lookup goes to InputStream Adaptive over HTTP, from the receiver to Kodi on the same machine only: it reads manifests only that way&#10;0.10.1: an update of "yt-dlp for YouTube Cast Receiver" is used from the next cast on, without restarting Kodi&#10;0.10.0: yt-dlp as a third way to play casts, with the add-on "yt-dlp for YouTube Cast Receiver": the video in up to the quality chosen in the settings (1080p unless changed), the next one in the queue looked up while this one plays
-0.9.9: a cast that doesn't start, or that YouTube stops sending partway (the picture freezes or breaks up, the sound stutters), is asked for again once, then stopped with a message on the TV, with Try again, and the YouTube add-on's sign-in when it isn't signed in (a slight chance it helps); a progress bar counts down while a cast takes long to start
-0.9.3: the video carries on when the player in the YouTube app is swiped down to the small one; Stop casting stops it after 10 seconds
-0.9.2: first version, for trying out</news>
+    <news>0.11.0: a cast can be saved into the music video library, from YouTube Cast Receiver under Programs or from a remote app (JSONRPC.NotifyAll "ytcast.save"; the playing cast is in Window(Home).Property(ytcast.video_id) and (ytcast.title)): on this box with the yt-dlp add-on, or by an mvget server; settings under "Saving to the library"&#10;0.10.3: stops within the 5 seconds Kodi gives it (as when it is updated): a phone's open connection is closed, and the goodbyes to YouTube go at once and wait 2 seconds at most&#10;0.10.2: the manifest of a yt-dlp lookup goes to InputStream Adaptive over HTTP, from the receiver to Kodi on the same machine only: it reads manifests only that way&#10;0.10.1: an update of "yt-dlp for YouTube Cast Receiver" is used from the next cast on, without restarting Kodi&#10;0.10.0: yt-dlp as a third way to play casts, with the add-on "yt-dlp for YouTube Cast Receiver": the video in up to the quality chosen in the settings (1080p unless changed), the next one in the queue looked up while this one plays
+0.9.9: a cast that doesn't start, or that YouTube stops sending partway (the picture freezes or breaks up, the sound stutters), is asked for again once, then stopped with a message on the TV, with Try again, and the YouTube add-on's sign-in when it isn't signed in (a slight chance it helps); a progress bar counts down while a cast takes long to start</news>
     <assets>
       <icon>resources/icon.png</icon>
     </assets>

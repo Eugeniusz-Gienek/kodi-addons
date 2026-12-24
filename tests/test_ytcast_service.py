@@ -55,6 +55,14 @@ class Kodi(object):
         self.lookup_gate = threading.Event()
         self.lookup_gate.set()
         self.progress = []  # what Kodi's small progress bar showed: (percent, message), None when closed
+        self.home = {}  # Window(Home)'s properties
+        self.browsed = []
+        self.browse_answer = ""
+        self.title, self.artist = "Dark Christmas", "TARJA"
+        self.select_answer = 0
+        self.selects = []
+        self.rpc_calls = []
+        self.opened_settings = 0
 
     def modules(self):
         kodi = self
@@ -105,6 +113,7 @@ class Kodi(object):
 
         def rpc(request):
             r = json.loads(request)
+            kodi.rpc_calls.append(r)
             if r["method"] == "Application.GetProperties":
                 return json.dumps({"result": dict(kodi.volume)})
             if r["method"] == "Player.GetActivePlayers":
@@ -124,7 +133,9 @@ class Kodi(object):
         xbmc.Player = Player
         xbmc.getCondVisibility = cond
         xbmc.getInfoLabel = lambda label: {"System.FriendlyName": "Kodi",
-                                           "System.AddonVersion(plugin.video.youtube)": "7.4.4"}.get(label, "")
+                                           "System.AddonVersion(plugin.video.youtube)": "7.4.4",
+                                           "VideoPlayer.Title": kodi.title,
+                                           "VideoPlayer.Artist": kodi.artist}.get(label, "")
         def builtin(command):
             kodi.builtins.append(command)
             if command.startswith("Dialog.Close(okdialog"):
@@ -149,6 +160,12 @@ class Kodi(object):
 
             def getSetting(self, key):
                 return kodi.settings.get(key, "")
+
+            def setSetting(self, key, value):
+                kodi.settings[key] = value
+
+            def openSettings(self):
+                kodi.opened_settings += 1
 
             def getSettingBool(self, key):
                 return kodi.settings[key] == "true"
@@ -175,7 +192,27 @@ class Kodi(object):
                 kodi.questions.append((message, yeslabel, nolabel, customlabel))
                 return kodi.custom_answer
 
+            def select(self, heading, items, *args, **kwargs):
+                kodi.selects.append(list(items))
+                return kodi.select_answer
+
+            def browse(self, kind, heading, shares, *args, **kwargs):
+                kodi.browsed.append((kind, heading, shares))
+                return kodi.browse_answer
+
         xbmcgui.Dialog = Dialog
+
+        class Window(object):
+            def __init__(self, window_id):
+                self.window_id = window_id
+
+            def setProperty(self, key, value):
+                kodi.home[key] = value
+
+            def getProperty(self, key):
+                return kodi.home.get(key, "")
+
+        xbmcgui.Window = Window
 
         class DialogProgressBG(object):
             def create(self, heading, message=""):
@@ -652,6 +689,145 @@ class ServiceTest(unittest.TestCase):
         self.assertEqual(k.items[1][0], "https://new.example/aaaaaaaaaaa.mpd")
         self.assertTrue(any("0.1.1 in use from now on (was 0.1.0)" in line for line in k.log))
         self.assertFalse(any("Traceback" in line for line in k.log), k.log)
+
+    def cast_playing(self):
+        """A cast that plays (through the YouTube add-on)"""
+        k = self.kodi
+        self.connect_and_cast(["dlrQFzLneY4"])
+        self.assertTrue(wait_for(lambda: k.playing))
+        self.service.player.onAVStarted()
+        self.assertTrue(wait_for(lambda: k.home.get("ytcast.video_id") == "dlrQFzLneY4"))
+
+    def fake_saver(self, fail=None):
+        saves = []
+
+        class Saver(object):
+            def save(self, video_id, library, max_height=2160, hevc=True, av1=False, status=None, cancelled=None):
+                saves.append((video_id, library, max_height, hevc))
+                for step, fraction in (("looking", None), ("video", 0.5), ("audio", 1.0), ("convert", 0.4),
+                                       ("tagging", None)):
+                    status(step, fraction)
+                    time.sleep(0.02)
+                if fail:
+                    error = Exception("no ffmpeg here")
+                    error.kind = fail
+                    raise error
+                return {"file": "TARJA - Dark Christmas.mkv", "title": "Dark Christmas", "artists": ["Tarja"],
+                        "status": "musicbrainz", "sure": True, "note": "", "kept": None}
+        self.service.player.saver = lambda: Saver()
+        return saves
+
+    def test_automatic_without_inputstream_adaptive(self):
+        """yt-dlp plays through InputStream Adaptive: without it, Automatic takes the YouTube add-on"""
+        k = self.kodi
+        k.addons = {"plugin.video.youtube", "script.module.ytcast.ytdlp"}
+        self.connect_and_cast(["dlrQFzLneY4"])
+        self.assertTrue(wait_for(lambda: k.played))
+        self.assertTrue(k.played[0].startswith("plugin://plugin.video.youtube/"), k.played)
+        self.assertEqual(k.lookups, [])
+
+    def test_save_to_library(self):
+        """Save asked by a remote (already confirmed there) while a cast plays: the receiver's saver gets it,
+        the small progress bar shows the steps, and the TV says where it went. The playing cast is a property
+        remotes can read"""
+        k = self.kodi
+        k.addons = {"plugin.video.youtube", "script.module.ytcast.ytdlp", "inputstream.adaptive"}
+        k.settings.update(library="/media/KitchenMedia/Wideo")
+        self.service.settings_changed = True
+        self.cast_playing()
+        self.assertEqual(k.home["ytcast.title"], "TARJA - Dark Christmas")
+        saves = self.fake_saver()
+        self.service.monitor.onNotification("kinopilot", "Other.ytcast.save", '{"confirmed": true}')
+        self.assertTrue(wait_for(lambda: any("#30162" in n for n in k.notes)))
+        self.assertEqual(saves, [("dlrQFzLneY4", "/media/KitchenMedia/Wideo", 2160, True)])
+        self.assertEqual(k.questions, [])  # confirmed by the remote: not asked again
+        shown = [x[1] for x in k.progress if x]
+        for step in (30154, 30155, 30156, 30157, 30159):
+            self.assertTrue(any(("#%d" % step) in m for m in shown), (step, shown))
+        self.assertTrue(any(x and x[0] == 50 and "#30155" in x[1] for x in k.progress))  # half the video
+        self.assertIsNone(k.progress[-1])
+        self.assertTrue(any("TARJA - Dark Christmas" in n for n in k.notes if "#30162" in n))
+        self.service.player.onPlayBackEnded()
+        k.playing = False
+        self.assertTrue(wait_for(lambda: k.home.get("ytcast.video_id") == ""))
+
+    def test_program_menu(self):
+        """YouTube Cast Receiver under Programs: Save "..." while a cast plays (chosen there, so not asked again),
+        delivered to the service as JSONRPC.NotifyAll's ytcast.save; otherwise only the settings"""
+        k = self.kodi
+        from ytcast import menu
+        importlib.reload(menu)  # with this test's Kodi
+        menu.main()
+        self.assertEqual(k.selects[-1], ["#30147 %s"])
+        self.assertEqual(k.opened_settings, 1)
+        k.addons = {"plugin.video.youtube", "script.module.ytcast.ytdlp", "inputstream.adaptive"}
+        k.settings.update(library="/lib")
+        self.service.settings_changed = True
+        self.cast_playing()
+        saves = self.fake_saver()
+        menu.main()
+        self.assertEqual(k.selects[-1], ["#30146 TARJA - Dark Christmas", "#30147 %s"])
+        notify = [r for r in k.rpc_calls if r["method"] == "JSONRPC.NotifyAll"][-1]["params"]
+        self.assertEqual((notify["sender"], notify["message"], notify["data"]),
+                         ("service.ytcast", "ytcast.save", {"confirmed": True}))
+        self.service.monitor.onNotification(notify["sender"], "Other." + notify["message"], json.dumps(notify["data"]))
+        self.assertTrue(wait_for(lambda: saves))
+        self.assertEqual(k.questions, [])
+
+    def test_save_asks_and_picks_the_folder(self):
+        """From the TV without confirmation: Kodi asks; the first time the library folder is chosen and kept"""
+        k = self.kodi
+        k.addons = {"plugin.video.youtube", "script.module.ytcast.ytdlp", "inputstream.adaptive"}
+        k.browse_answer = "/media/KitchenMedia/Wideo/"
+        self.cast_playing()
+        saves = self.fake_saver()
+        self.service.monitor.onNotification("service.ytcast", "Other.ytcast.save", "")
+        self.assertTrue(wait_for(lambda: saves))
+        self.assertIn("#30150 TARJA - Dark Christmas", k.questions[0][0])
+        self.assertEqual(k.browsed[0][0], 0)  # a folder
+        self.assertEqual(k.settings["library"], "/media/KitchenMedia/Wideo/")
+        self.assertEqual(saves[0][1], "/media/KitchenMedia/Wideo/")
+
+    def test_save_said_no(self):
+        k = self.kodi
+        k.addons = {"plugin.video.youtube", "script.module.ytcast.ytdlp", "inputstream.adaptive"}
+        k.settings.update(library="/lib")
+        self.service.settings_changed = True
+        k.answer = False
+        self.cast_playing()
+        saves = self.fake_saver()
+        self.service.monitor.onNotification("service.ytcast", "Other.ytcast.save", "")
+        self.assertTrue(wait_for(lambda: k.questions))
+        time.sleep(0.5)
+        self.assertEqual(saves, [])
+
+    def test_save_nothing_playing(self):
+        k = self.kodi
+        self.assertTrue(wait_for(lambda: self.service.receiver is not None))
+        self.service.monitor.onNotification("kinopilot", "Other.ytcast.save", '{"confirmed": true}')
+        self.assertTrue(wait_for(lambda: any("#30151" in n for n in k.notes)))
+
+    def test_save_needs_ffmpeg(self):
+        """No ffmpeg on LibreELEC: Kodi offers LibreELEC's ffmpeg tools"""
+        k = self.kodi
+        k.addons = {"plugin.video.youtube", "script.module.ytcast.ytdlp", "inputstream.adaptive",
+                    "repository.libreelec.tv"}
+        k.settings.update(library="/lib")
+        self.service.settings_changed = True
+        self.cast_playing()
+        self.fake_saver(fail="ffmpeg")
+        self.service.monitor.onNotification("kinopilot", "Other.ytcast.save", '{"confirmed": true}')
+        self.assertTrue(wait_for(lambda: "InstallAddon(tools.ffmpeg-tools)" in k.builtins))
+        self.assertTrue(any("#30165" in q[0] for q in k.questions))
+
+    def test_save_without_the_ytdlp_addon(self):
+        """Saving on this box needs the yt-dlp add-on: Kodi offers to install it"""
+        k = self.kodi
+        k.settings.update(library="/lib")
+        self.service.settings_changed = True
+        self.cast_playing()
+        self.service.monitor.onNotification("kinopilot", "Other.ytcast.save", '{"confirmed": true}')
+        self.assertTrue(wait_for(lambda: "InstallAddon(script.module.ytcast.ytdlp)" in k.builtins))
 
     def test_ytdlp_cant_get_it(self):
         """yt-dlp can't get the video: a second try, then the TV says so (no sign-in for yt-dlp)"""

@@ -218,3 +218,167 @@ msgstr "ця система не може його запустити"
 msgctxt "#30124"
 msgid "the download failed, it tries again later"
 msgstr "завантаження не вдалося, наступна спроба пізніше"
+
+msgctxt "#30130"
+msgid "Saving to the library"
+msgstr "Збереження в бібліотеку"
+
+msgctxt "#30131"
+msgid "Save with"
+msgstr "Зберігати через"
+
+msgctxt "#30132"
+msgid "This Kodi box"
+msgstr "Цей пристрій з Kodi"
+
+msgctxt "#30133"
+msgid "An mvget server"
+msgstr "Сервер mvget"
+
+msgctxt "#30134"
+msgid "Library folder"
+msgstr "Тека бібліотеки"
+
+msgctxt "#30135"
+msgid "Highest quality"
+msgstr "Найвища якість"
+
+msgctxt "#30136"
+msgid "Convert above 1080p to HEVC"
+msgstr "Перетворювати понад 1080p на HEVC"
+
+msgctxt "#30137"
+msgid "mvget address"
+msgstr "Адреса mvget"
+
+msgctxt "#30138"
+msgid "mvget user"
+msgstr "Користувач mvget"
+
+msgctxt "#30139"
+msgid "mvget password"
+msgstr "Пароль mvget"
+
+msgctxt "#30140"
+msgid "This box: downloaded, converted and tagged here (needs the yt-dlp add-on and ffmpeg). mvget: the link goes to your mvget server, which does it there."
+msgstr "Цей пристрій: завантаження, перетворення й теги тут (потрібні додаток yt-dlp і ffmpeg). mvget: посилання йде на ваш сервер mvget, який усе робить у себе."
+
+msgctxt "#30141"
+msgid "The music video folder of your Kodi library. Saved videos land there named, tagged and with artwork, the way mvtag does it."
+msgstr "Тека з кліпами вашої бібліотеки Kodi. Збережені відео потрапляють туди з назвою, тегами й зображеннями, як це робить mvtag."
+
+msgctxt "#30142"
+msgid "Videos are saved in the best quality up to this. 4K takes more space and, when it's converted, more time."
+msgstr "Відео зберігаються в найкращій якості до цієї межі. 4K займає більше місця, а якщо його перетворювати, то й більше часу."
+
+msgctxt "#30143"
+msgid "YouTube sends 4K as VP9 or AV1, which many boxes can't play smoothly. The graphics chip converts it to HEVC: a 4-minute 4K video takes about 8 minutes on a Chromebox. The sound stays untouched."
+msgstr "YouTube надсилає 4K як VP9 або AV1, які багато пристроїв не відтворюють плавно. Графічний чип перетворює їх на HEVC: 4-хвилинне відео 4K на Chromebox займає близько 8 хвилин. Звук лишається незмінним."
+
+msgctxt "#30144"
+msgid "Where your mvget server answers, for example http://aigpt:8765."
+msgstr "Адреса, за якою відповідає ваш сервер mvget, наприклад http://aigpt:8765."
+
+msgctxt "#30145"
+msgid "The user name and password of mvget's web page."
+msgstr "Ім'я користувача й пароль вебсторінки mvget."
+
+msgctxt "#30146"
+msgid "Save \"%s\" to the library"
+msgstr "Зберегти «%s» у бібліотеку"
+
+msgctxt "#30147"
+msgid "Settings"
+msgstr "Налаштування"
+
+msgctxt "#30150"
+msgid "Save this video to the library?[CR][B]%s[/B]"
+msgstr "Зберегти це відео в бібліотеку?[CR][B]%s[/B]"
+
+msgctxt "#30151"
+msgid "Nothing cast is playing right now."
+msgstr "Зараз нічого надісланого не відтворюється."
+
+msgctxt "#30152"
+msgid "Choose the music video folder of your library"
+msgstr "Виберіть теку з кліпами вашої бібліотеки"
+
+msgctxt "#30153"
+msgid "Saving to the library"
+msgstr "Збереження в бібліотеку"
+
+msgctxt "#30154"
+msgid "Looking it up"
+msgstr "Пошук"
+
+msgctxt "#30155"
+msgid "Downloading the video"
+msgstr "Завантаження відео"
+
+msgctxt "#30156"
+msgid "Downloading the sound"
+msgstr "Завантаження звуку"
+
+msgctxt "#30157"
+msgid "Converting to HEVC"
+msgstr "Перетворення на HEVC"
+
+msgctxt "#30158"
+msgid "Packing it into MKV"
+msgstr "Пакування в MKV"
+
+msgctxt "#30159"
+msgid "Tagging it"
+msgstr "Додавання тегів"
+
+msgctxt "#30160"
+msgid "Sent to mvget"
+msgstr "Надіслано до mvget"
+
+msgctxt "#30161"
+msgid "mvget: %s"
+msgstr "mvget: %s"
+
+msgctxt "#30162"
+msgid "Saved to the library: %s"
+msgstr "Збережено в бібліотеку: %s"
+
+msgctxt "#30163"
+msgid "Saved, have a look at its details: %s"
+msgstr "Збережено, перевірте його дані: %s"
+
+msgctxt "#30164"
+msgid "Kept as %s: no graphics chip for HEVC here."
+msgstr "Залишено як %s: тут немає графічного чипа для HEVC."
+
+msgctxt "#30165"
+msgid "Saving needs ffmpeg, which isn't installed. Install LibreELEC's ffmpeg tools now?"
+msgstr "Для збереження потрібен ffmpeg, якого не встановлено. Встановити зараз інструменти ffmpeg від LibreELEC?"
+
+msgctxt "#30166"
+msgid "Saving needs ffmpeg, which wasn't found."
+msgstr "Для збереження потрібен ffmpeg, якого не знайдено."
+
+msgctxt "#30167"
+msgid "Not enough free space in the library folder (%s needed)."
+msgstr "Замало вільного місця в теці бібліотеки (потрібно %s)."
+
+msgctxt "#30168"
+msgid "Can't save into the library folder: %s"
+msgstr "Не вдається зберегти в теку бібліотеки: %s"
+
+msgctxt "#30169"
+msgid "Already saving a video; %s comes next."
+msgstr "Уже зберігається відео; %s буде наступним."
+
+msgctxt "#30170"
+msgid "Saving needs Python 3.11 or newer."
+msgstr "Для збереження потрібен Python 3.11 або новіший."
+
+msgctxt "#30171"
+msgid "mvget couldn't take it: %s"
+msgstr "mvget не зміг його прийняти: %s"
+
+msgctxt "#30172"
+msgid "Couldn't save the video: %s"
+msgstr "Не вдалося зберегти відео: %s"

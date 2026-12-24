@@ -13,6 +13,7 @@ import importlib
 import json
 import os
 import sys
+import threading
 import time
 from urllib.parse import quote
 
@@ -28,6 +29,7 @@ YOUTUBE = "plugin.video.youtube"
 TUBED = "plugin.video.tubed"
 ENGINE = "script.module.ytcast.ytdlp"
 ADAPTIVE = "inputstream.adaptive"
+FFMPEG_TOOLS = "tools.ffmpeg-tools"  # LibreELEC's ffmpeg, for saving
 START_TIMEOUT = 60
 
 
@@ -102,6 +104,7 @@ class KodiPlayer(xbmc.Player):
         self.fetcher = None
         self.engine_made = None
         self.engine_version = None
+        self.engine_lock = threading.RLock()
         self.manifest_base = None  # http://127.0.0.1:<port>/manifest/, where the receiver hands Kodi manifests
         self.manifests = {}  # name -> path, for the last few handed to Kodi
         self.again = False
@@ -119,16 +122,22 @@ class KodiPlayer(xbmc.Player):
             return TUBED if has_addon(TUBED) else None
         if choice == "ytdlp":
             return ENGINE if has_addon(ENGINE) else None
-        for addon_id in (ENGINE, YOUTUBE, TUBED):  # yt-dlp first: installed only by choice
+        if has_addon(ENGINE) and has_addon(ADAPTIVE):  # yt-dlp first (installed only by choice); it plays
+            return ENGINE                               # through InputStream Adaptive
+        for addon_id in (YOUTUBE, TUBED):
             if has_addon(addon_id):
                 return addon_id
-        return None
+        return ENGINE if has_addon(ENGINE) else None
 
     # yt-dlp
 
     def engine(self):
         """The yt-dlp engine, from its add-on. Made anew when that add-on was updated: Kodi keeps this service
         running through an update of the add-ons it uses, with their old code loaded"""
+        with self.engine_lock:  # the fetcher's thread and the saving one
+            return self._engine()
+
+    def _engine(self):
         addon = xbmcaddon.Addon(ENGINE)
         version = addon.getAddonInfo("version")
         if self.engine_made is not None and version == self.engine_version:
@@ -148,6 +157,16 @@ class KodiPlayer(xbmc.Player):
             self.log("yt-dlp for YouTube Cast Receiver %s in use from now on (was %s)" % (version, self.engine_version))
         self.engine_made, self.engine_version = made, version
         return made
+
+    def saver(self):
+        """The yt-dlp add-on's saver, for saving casts into the library (from the saving thread). ffmpeg from
+        LibreELEC's ffmpeg tools when they're installed, else from PATH; Kodi told through its own JSON-RPC"""
+        engine = self.engine()
+        module = importlib.import_module("ytcast_ytdlp.saver")
+        data = xbmcvfs.translatePath("special://profile/addon_data/%s" % ENGINE)
+        tools = [xbmcvfs.translatePath("special://home/addons/%s/bin" % FFMPEG_TOOLS)]
+        return module.Saver(engine, data, log=lambda message: self.log(message), tool_folders=tools,
+                            rpc=xbmc.executeJSONRPC)
 
     def fetch(self):
         if self.fetcher is None:

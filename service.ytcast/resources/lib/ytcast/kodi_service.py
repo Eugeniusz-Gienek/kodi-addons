@@ -6,6 +6,7 @@ Runs while Kodi runs: SSDP and DIAL so the app finds Kodi and can pair, one loun
 and YouTube Music apps, and the receiver in between, which plays through the YouTube add-on or Tubed.
 """
 
+import json
 import os
 import queue
 import threading
@@ -19,9 +20,10 @@ import xbmcvfs
 
 from . import protocol
 from .dial import DialServer
-from .kodi_player import ENGINE, START_TIMEOUT, KodiPlayer
+from .kodi_player import ENGINE, FFMPEG_TOOLS, START_TIMEOUT, KodiPlayer, has_addon
 from .lounge import Session
 from .receiver import Receiver
+from .saving import Saving
 from .ssdp import Ssdp
 from .store import Store
 
@@ -34,6 +36,8 @@ NO_YOUTUBE_NOTE_AFTER = 120
 QUESTION_FOR = 60  # seconds the TV's question about a stopped cast stays without an answer
 FAILURE_BOX_WAIT = 3
 PROGRESS_AFTER = 4  # a cast that takes longer to start gets the progress bar; a second try gets it at once
+SAVE_STEPS = {"looking": 30154, "video": 30155, "audio": 30156, "convert": 30157, "repack": 30158,
+              "tagging": 30159, "sent": 30160}
 ENGINE_EVERY = 6 * 3600  # how often yt-dlp (when it plays the casts) gets to look for a newer self
 
 
@@ -48,6 +52,12 @@ class Settings(object):
         self.av1 = _bool(addon, "av1", False)
         self.port = _int(addon, "port", 8098)
         self.detailed = _bool(addon, "detailed_log", False)
+        self.save_with = addon.getSetting("save_with") or "box"
+        self.library = addon.getSetting("library").strip()
+        self.save_quality = _int_text(addon, "save_quality", 2160)
+        self.save_hevc = _bool(addon, "save_hevc", True)
+        self.mvget = {"url": addon.getSetting("mvget_url").strip(), "user": addon.getSetting("mvget_user").strip(),
+                      "password": addon.getSetting("mvget_password")}
 
 
 def _bool(addon, key, default):
@@ -92,6 +102,8 @@ class Monitor(xbmc.Monitor):
     def onNotification(self, sender, method, data):
         if method == "Application.OnVolumeChanged" and self.service.receiver:
             self.service.receiver.volume_changed()
+        elif method.endswith("ytcast.save"):  # JSONRPC.NotifyAll from the program entry, Kinopilot or anyone
+            self.service.inbox.put(("save", sender, data))
 
 
 class Service(object):
@@ -100,6 +112,9 @@ class Service(object):
         self.settings_changed = False
         self.store = Store(os.path.join(DATA, "state.json"))
         self.inbox = queue.Queue()
+        self.saving = None  # saving casts into the library, made the first time
+        self.save_bar = None
+        self.cast_shown = None
         self.monitor = Monitor(self)
         self.player = KodiPlayer(lambda: self.settings.choice, self.cannot_play, self.log,
                                  lambda: self.settings.audio,
@@ -168,6 +183,10 @@ class Service(object):
         """Everything stops at once, the sessions' goodbyes to YouTube while the rest closes: Kodi waits for all
         of an add-on's threads when it stops it, and kills it after 5 s"""
         self.close_progress()
+        if self.saving is not None:
+            self.saving.stop()  # a save being made is given up (its downloads tidied away)
+        self.close_save_bar()
+        self.show_cast(stopping=True)
         stopping = [threading.Thread(target=session.stop, name="ytcast-stop-%s" % theme, daemon=True)
                     for theme, session in self.sessions.items()]
         for thread in stopping:
@@ -183,6 +202,9 @@ class Service(object):
             self.dial = None
         for thread in stopping:
             thread.join(4)
+        if self.saving is not None and self.saving.thread is not None:
+            self.saving.thread.join(1)
+            self.saving = None
         self.sessions = {}
         if self.receiver:
             self.player.receiver = None
@@ -336,6 +358,9 @@ class Service(object):
 
     def handle(self, event):
         kind, theme, data = event
+        if kind in ("save", "save_go", "saving"):
+            {"save": self.request_save, "save_go": self.start_saving, "saving": self.saving_news}[kind](data)
+            return
         if kind == "looked_up":
             self.player.looked_up(data)
             return
@@ -356,6 +381,120 @@ class Service(object):
                 self.told_no_youtube = False
             elif self.lost_since is None:
                 self.lost_since = time.time()
+
+    # Saving casts into the library
+
+    def cast_now(self):
+        """{"video_id", "title"} of the cast playing now, or None"""
+        current = self.receiver.playlist.current if self.receiver else None
+        if not current or not self.player.ours or not self.player.isPlaying():
+            return None
+        title = xbmc.getInfoLabel("VideoPlayer.Title").strip()
+        artist = xbmc.getInfoLabel("VideoPlayer.Artist").strip()
+        if artist and artist.casefold() not in title.casefold():
+            title = "%s - %s" % (artist, title)
+        return {"video_id": current["id"], "title": title or current["id"]}
+
+    def show_cast(self, stopping=False):
+        """What plays, for remotes: Window(Home).Property(ytcast.video_id) and (ytcast.title), which Kinopilot
+        reads (XBMC.GetInfoLabels) to offer Save to library"""
+        now = None if stopping else self.cast_now()
+        shown = (now["video_id"], now["title"]) if now else None
+        if shown != self.cast_shown:
+            self.cast_shown = shown
+            home = xbmcgui.Window(10000)
+            home.setProperty("ytcast.video_id", shown[0] if shown else "")
+            home.setProperty("ytcast.title", shown[1] if shown else "")
+
+    def request_save(self, data):
+        """Save to library, asked through JSONRPC.NotifyAll's ytcast.save (data {"confirmed": true} when the one
+        asking has already made sure)"""
+        try:
+            asked = json.loads(data) if isinstance(data, str) and data.strip() else (data or {})
+        except ValueError:
+            asked = {}
+        now = self.cast_now()
+        if not now:
+            note(text(30151))
+            return
+        confirmed = isinstance(asked, dict) and bool(asked.get("confirmed"))
+        self.log("saving %s asked%s" % (now["video_id"], " (confirmed)" if confirmed else ""))
+        threading.Thread(target=self.confirm_save, args=(now, confirmed), daemon=True).start()
+
+    def confirm_save(self, now, confirmed):
+        """On a thread of its own (dialogs wait): Kodi asks, and the library folder is chosen the first time"""
+        s = self.settings
+        if s.save_with != "mvget" and not has_addon(ENGINE):
+            self.offer_engine()
+            return
+        if not confirmed and not xbmcgui.Dialog().yesno(ADDON.getAddonInfo("name"), text(30150) % now["title"]):
+            return
+        library = s.library
+        if s.save_with != "mvget" and not library:
+            library = xbmcgui.Dialog().browse(0, text(30152), "files")
+            if not library:
+                return
+            ADDON.setSetting("library", library)
+        self.inbox.put(("save_go", None, dict(now, library=library)))
+
+    def start_saving(self, data):
+        s = self.settings
+        job = {"video_id": data["video_id"], "title": data["title"], "how": s.save_with,
+               "library": data.get("library") or s.library, "quality": s.save_quality, "hevc": s.save_hevc,
+               "av1": s.av1, "mvget": s.mvget}
+        if self.saving is None:
+            self.saving = Saving(lambda kind, d: self.inbox.put((kind, None, d)), self.log, self.player.saver)
+        if self.saving.save(job):
+            note(text(30169) % data["title"])
+        else:
+            self.save_progress(text(30154) + ": " + job["title"], 0)
+
+    def save_progress(self, message, percent):
+        if self.save_bar is None:
+            self.save_bar = xbmcgui.DialogProgressBG()
+            self.save_bar.create(text(30153), message)
+        self.save_bar.update(max(0, min(100, int(percent))), text(30153), message)
+
+    def close_save_bar(self):
+        if self.save_bar is not None:
+            try:
+                self.save_bar.close()
+            except Exception:
+                pass
+            self.save_bar = None
+
+    def saving_news(self, data):
+        job, state = data["job"], data["state"]
+        if state == "progress":
+            step = data.get("step") or ""
+            words = (text(30161) % step) if data.get("mvget") else text(SAVE_STEPS.get(step, 30154))
+            self.save_progress("%s: %s" % (words, job["title"]), (data.get("fraction") or 0) * 100)
+            return
+        self.close_save_bar()
+        if state == "done":
+            r = data["result"]
+            shown = os.path.splitext(os.path.basename(r.get("file") or ""))[0] or job["title"]
+            message = text(30162 if r.get("sure") else 30163) % shown
+            if r.get("kept"):
+                message += " " + text(30164) % r["kept"].upper()
+            note(message, seconds=10)
+        elif state == "failed":
+            self.saving_failed(data.get("kind"), data.get("error") or "")
+
+    def saving_failed(self, kind, error):
+        if kind == "ffmpeg":
+            if has_addon("repository.libreelec.tv"):
+                threading.Thread(target=self.offer_ffmpeg, daemon=True).start()
+            else:
+                note(text(30166), True)
+            return
+        message = {"space": 30167, "folder": 30168, "python": 30170, "mvget": 30171}.get(kind, 30172)
+        note(text(message) % error if "%s" in text(message) else text(message), True, seconds=12)
+
+    def offer_ffmpeg(self):
+        if xbmcgui.Dialog().yesno(ADDON.getAddonInfo("name"), text(30165)):
+            self.log("installing %s for saving" % FFMPEG_TOOLS)
+            xbmc.executebuiltin("InstallAddon(%s)" % FFMPEG_TOOLS)
 
     def apply_settings(self):
         self.settings_changed = False
@@ -387,6 +526,7 @@ class Service(object):
                     last_check = now
                     self.player.check()
                     self.receiver.check()
+                    self.show_cast()
                 self.update_progress(now)
                 if now - last_tick >= TICK:
                     last_tick = now
