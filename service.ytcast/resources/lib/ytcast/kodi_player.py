@@ -9,6 +9,7 @@ while the service waits in waitForAbort, and so do the lookup results (through t
 receiver needs no locks.
 """
 
+import importlib
 import json
 import os
 import sys
@@ -99,6 +100,7 @@ class KodiPlayer(xbmc.Player):
         self.av1 = av1
         self.fetcher = None
         self.engine_made = None
+        self.engine_version = None
         self.again = False
         self.position_asked = 0
         self.watch = watch.StreamWatch(watch.LogTail(log_file))  # Kodi's log, for a stream that broke
@@ -122,18 +124,27 @@ class KodiPlayer(xbmc.Player):
     # yt-dlp
 
     def engine(self):
-        """The yt-dlp engine, from its add-on"""
-        if self.engine_made is None:
-            path = xbmcvfs.translatePath(xbmcaddon.Addon(ENGINE).getAddonInfo("path"))
-            lib = os.path.join(path, "lib")
-            if lib not in sys.path:
-                sys.path.insert(0, lib)
-            import ytcast_ytdlp
-            data = xbmcvfs.translatePath("special://profile/addon_data/%s" % ENGINE)
-            self.engine_made = ytcast_ytdlp.Engine(
-                data, log=lambda message: self.log(message),
-                android=bool(xbmc.getCondVisibility("System.Platform.Android")))
-        return self.engine_made
+        """The yt-dlp engine, from its add-on. Made anew when that add-on was updated: Kodi keeps this service
+        running through an update of the add-ons it uses, with their old code loaded"""
+        addon = xbmcaddon.Addon(ENGINE)
+        version = addon.getAddonInfo("version")
+        if self.engine_made is not None and version == self.engine_version:
+            return self.engine_made
+        lib = os.path.join(xbmcvfs.translatePath(addon.getAddonInfo("path")), "lib")
+        if lib not in sys.path:
+            sys.path.insert(0, lib)
+        if self.engine_made is not None:
+            for name in [n for n in sys.modules if n == "ytcast_ytdlp" or n.startswith("ytcast_ytdlp.")]:
+                del sys.modules[name]
+            importlib.invalidate_caches()
+        module = importlib.import_module("ytcast_ytdlp")
+        data = xbmcvfs.translatePath("special://profile/addon_data/%s" % ENGINE)
+        made = module.Engine(data, log=lambda message: self.log(message),
+                             android=bool(xbmc.getCondVisibility("System.Platform.Android")))
+        if self.engine_made is not None:
+            self.log("yt-dlp for YouTube Cast Receiver %s in use from now on (was %s)" % (version, self.engine_version))
+        self.engine_made, self.engine_version = made, version
+        return made
 
     def fetch(self):
         if self.fetcher is None:

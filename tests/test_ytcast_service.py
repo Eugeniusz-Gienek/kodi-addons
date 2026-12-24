@@ -47,6 +47,7 @@ class Kodi(object):
         self.failure_box = False  # Kodi's "Playback failed"
         self.items = []  # what Kodi was asked to play with a ListItem: (path, item)
         self.engine_ready = False
+        self.engine_version = "0.1.0"
         self.engine_fail = set()
         self.lookups = []
         self.lookup_gate = threading.Event()
@@ -140,7 +141,7 @@ class Kodi(object):
 
             def getAddonInfo(self, key):
                 if self.addon_id == "script.module.ytcast.ytdlp":
-                    return {"path": os.path.join(kodi.data, "engine-addon")}[key]
+                    return {"path": os.path.join(kodi.data, "engine-addon"), "version": kodi.engine_version}[key]
                 return {"id": "service.ytcast", "path": ADDON, "profile": kodi.data, "name": "YouTube Cast Receiver",
                         "icon": "icon.png"}[key]
 
@@ -555,6 +556,37 @@ class ServiceTest(unittest.TestCase):
         self.assertEqual(k.items[1][0], "/manifests/aaaaaaaaaaa.mpd")
         self.assertEqual(len(k.lookups), 2)  # played from the lookup made ahead of time
         self.assertNotIn("StartOffset", k.items[1][1].properties)
+        self.assertFalse(any("Traceback" in line for line in k.log), k.log)
+
+    def test_ytdlp_updated(self):
+        """The yt-dlp add-on updated while the service runs: its new code is used from the next lookup on, and
+        what the old code looked up ahead isn't played"""
+        k = self.kodi
+        k.settings["player"] = "ytdlp"
+        k.addons = {"script.module.ytcast.ytdlp", "inputstream.adaptive"}
+        k.engine_ready = True
+        self.connect_and_cast(["dlrQFzLneY4", "aaaaaaaaaaa"])
+        self.assertTrue(wait_for(lambda: k.items))
+        self.service.player.onAVStarted()
+        self.assertTrue(wait_for(lambda: ("aaaaaaaaaaa", 1080, False) in k.lookups))  # ahead, with the old code
+        self.assertTrue(wait_for(lambda: any("ahead of time" in line for line in k.log)))
+        lib = os.path.join(k.data, "engine-addon", "lib", "ytcast_ytdlp")
+        os.makedirs(lib)
+        with open(os.path.join(lib, "__init__.py"), "w") as f:
+            f.write("class Engine(object):\n"
+                    "    def __init__(self, data_dir, log=None, android=False):\n        pass\n"
+                    "    def ready(self):\n        return True\n"
+                    "    def runtime(self):\n        return 'deno'\n"
+                    "    def prepare(self, status=None):\n        pass\n"
+                    "    def lookup(self, video_id, quality, av1):\n"
+                    "        return {'path': '/new/%s.mpd' % video_id, 'mimetype': 'application/dash+xml',\n"
+                    "                'headers': '', 'title': '', 'artist': '', 'thumbnail': '', 'duration': 0,\n"
+                    "                'live': False}\n")
+        k.engine_version = "0.1.1"
+        self.service.player.onPlayBackEnded()
+        self.assertTrue(wait_for(lambda: len(k.items) == 2))
+        self.assertEqual(k.items[1][0], "/new/aaaaaaaaaaa.mpd")
+        self.assertTrue(any("0.1.1 in use from now on (was 0.1.0)" in line for line in k.log))
         self.assertFalse(any("Traceback" in line for line in k.log), k.log)
 
     def test_ytdlp_cant_get_it(self):

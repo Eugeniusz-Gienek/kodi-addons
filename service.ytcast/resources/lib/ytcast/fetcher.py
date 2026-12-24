@@ -23,6 +23,7 @@ class Fetcher(object):
         self.clock = clock
         self.jobs = queue.Queue()
         self.ahead = {}  # (video_id, quality, av1) -> (when, result)
+        self.made = None  # the engine those lookups ahead came from
         self.setup = None
         self.thread = threading.Thread(target=self._run, name="ytcast-ytdlp", daemon=True)
         self.thread.start()
@@ -42,9 +43,18 @@ class Fetcher(object):
     def _status(self, what, fraction):
         self.setup = None if what is None else (-1.0 if fraction is None else fraction)
 
+    def _current(self):
+        """The engine as it is now. One made anew (its add-on was updated) doesn't play what the old one looked up
+        ahead: that may be just what the update changes"""
+        engine = self.engine()
+        if engine is not self.made:
+            self.ahead.clear()
+            self.made = engine
+        return engine
+
     def _engine(self, update=False):
         """The engine, ready; update: also look for newer yt-dlp and runtime when it's time"""
-        engine = self.engine()
+        engine = self._current()
         if update or not engine.ready():
             try:
                 engine.prepare(self._status)
@@ -69,7 +79,7 @@ class Fetcher(object):
 
     def _prepare(self, _):
         try:
-            engine = self.engine()
+            engine = self._current()
             was_ready = engine.ready()
             engine = self._engine(update=True)
             self.post("engine", {"ready": True, "first": not was_ready, "runtime": engine.runtime()})
@@ -79,9 +89,10 @@ class Fetcher(object):
     def _lookup(self, data):
         attempt, video_id, quality, av1 = data
         key = (video_id, quality, av1)
-        found = self._fresh(key)
-        self.ahead.pop(key, None)
         try:
+            self._current()
+            found = self._fresh(key)
+            self.ahead.pop(key, None)
             result = found[1] if found else self._engine().lookup(video_id, quality, av1)
             self.post("looked_up", {"attempt": attempt, "video_id": video_id, "result": result,
                                     "ahead": bool(found)})
@@ -90,11 +101,12 @@ class Fetcher(object):
                                     "kind": getattr(e, "kind", "lookup")})
 
     def _ahead(self, key):
-        for old in [k for k in self.ahead if not self._fresh(k)]:
-            del self.ahead[old]
-        if self._fresh(key):
-            return
         try:
+            self._current()
+            for old in [k for k in self.ahead if not self._fresh(k)]:
+                del self.ahead[old]
+            if self._fresh(key):
+                return
             self.ahead[key] = (self.clock(), self._engine().lookup(*key))
             self.log("looked %s up ahead of time" % key[0])
         except Exception as e:
