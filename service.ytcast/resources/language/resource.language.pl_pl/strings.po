@@ -120,12 +120,12 @@ msgid "YouTube stopped sending this video, so it was stopped"
 msgstr "YouTube przestał wysyłać ten film, więc odtwarzanie zostało zatrzymane"
 
 msgctxt "#30109"
-msgid "YouTube asked for a signed-in account for this video, and the YouTube add-on isn't signed in. Sign in now?"
-msgstr "YouTube poprosił o zalogowane konto dla tego filmu, a dodatek YouTube nie jest zalogowany. Zalogować teraz?"
+msgid "YouTube asked for a signed-in account for this video, and the YouTube add-on isn't signed in. There's a slight chance that signing in helps. Sign in now?"
+msgstr "YouTube poprosił o zalogowane konto dla tego filmu, a dodatek YouTube nie jest zalogowany. Jest niewielka szansa, że zalogowanie pomoże. Zalogować teraz?"
 
 msgctxt "#30110"
-msgid "The YouTube add-on isn't signed in. Sign in now?"
-msgstr "Dodatek YouTube nie jest zalogowany. Zalogować teraz?"
+msgid "The YouTube add-on isn't signed in. There's a slight chance that signing in helps. Sign in now?"
+msgstr "Dodatek YouTube nie jest zalogowany. Jest niewielka szansa, że zalogowanie pomoże. Zalogować teraz?"
 
 msgctxt "#30111"
 msgid "Sign in"

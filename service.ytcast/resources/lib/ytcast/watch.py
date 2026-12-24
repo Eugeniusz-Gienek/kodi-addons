@@ -14,7 +14,8 @@ sign looked for. Should a version of it log otherwise, the player's own trouble 
 the stream stalled, or the sound keeps drifting out of step.
 
 It also sees a cast that doesn't start: Kodi logs the address it couldn't open (the YouTube add-on's own little
-server didn't hand InputStream Adaptive the video in time, for one), and then shows its "Playback failed" box.
+server didn't hand InputStream Adaptive the video in time, for one), and then shows its "Playback failed" box; or
+the YouTube add-on logs that it didn't run at all, which Kodi doesn't log anything about.
 """
 
 import os
@@ -25,6 +26,8 @@ PIECE = re.compile(r"inputstream\.adaptive: .*?\[AS-(\d+)\] (?:(Download failed)
 STALLED = re.compile(r"CVideoPlayer(?:Audio|Video)::Process - stream stalled")
 AUDIO_ADRIFT = re.compile(r"ActiveAE - large audio sync error")
 OPEN_FAILED = re.compile(r"(?:OpenInputStream - error opening|skipping unplayable item: \d+, path) \[(.*)\]")
+# The YouTube add-on (version 7) refusing to run at all while Kodi is still busy with an earlier try
+ADDON_REFUSED = re.compile(r"\[plugin\.video\.youtube\] .*Plugin call ended")
 # The YouTube add-on (version 7) logs YouTube's reasons for refusing a client, this one among them
 SIGN_IN_ASKED = re.compile(r"'Please sign in'")
 GAVE_UP_AFTER = 3  # seconds with no next attempt after a failed one: well past InputStream Adaptive's wait
@@ -122,6 +125,8 @@ class StreamWatch(object):
                 self.sign_in_asked = True
             elif OPEN_FAILED.search(line):
                 self.start_failed = self.start_failed or OPEN_FAILED.search(line).group(1) == self.url
+            elif ADDON_REFUSED.search(line):
+                self.start_failed = True
             elif self.failed and STALLED.search(line):
                 # Ran dry after pieces didn't come: a stall alone is just a slow network catching up
                 self.broke = True

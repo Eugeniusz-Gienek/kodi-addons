@@ -120,11 +120,11 @@ msgid "YouTube stopped sending this video, so it was stopped"
 msgstr ""
 
 msgctxt "#30109"
-msgid "YouTube asked for a signed-in account for this video, and the YouTube add-on isn't signed in. Sign in now?"
+msgid "YouTube asked for a signed-in account for this video, and the YouTube add-on isn't signed in. There's a slight chance that signing in helps. Sign in now?"
 msgstr ""
 
 msgctxt "#30110"
-msgid "The YouTube add-on isn't signed in. Sign in now?"
+msgid "The YouTube add-on isn't signed in. There's a slight chance that signing in helps. Sign in now?"
 msgstr ""
 
 msgctxt "#30111"

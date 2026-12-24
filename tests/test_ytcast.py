@@ -959,6 +959,10 @@ class WatchTest(unittest.TestCase):
         self.assertTrue(self.w.start_failed)
         self.w.start(URL, again=True)
         self.assertFalse(self.w.start_failed)
+        self.write("2026-12-24 14:52:42.213 T:3178 warning <general>: [plugin.video.youtube] xbmc_plugin:133(run) - "
+                   "Multiple busy dialogs active - Plugin call ended to avoid Kodi crash\n")
+        self.w.poll()
+        self.assertTrue(self.w.start_failed)
 
     def test_sound_adrift(self):
         now = [100.0]
