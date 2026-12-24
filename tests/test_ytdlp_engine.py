@@ -329,9 +329,26 @@ class EngineTest(unittest.TestCase):
         self.assertEqual(engine.runtime_choices("Linux", "armv7l", 32), [("quickjs", "qjs-linux-armv7", "qjs")])
         self.assertEqual(engine.runtime_choices("Windows", "AMD64", 64)[0][1], "deno-x86_64-pc-windows-msvc.zip")
         spec = engine.format_spec(1080, False)
-        self.assertTrue(spec.startswith("(bv[height<=1080][vcodec^=vp09]/"))
-        self.assertIn("[vcodec!^=av01]", spec)
-        self.assertTrue(engine.format_spec(2160, True).startswith("(bv[height<=2160][vcodec^=av01]/"))
+        self.assertTrue(spec.startswith("(bv[height<=1080][vcodec^=vp9][protocol=https]/"))
+        self.assertIn("[vcodec!^=av01][protocol=https]", spec)
+        self.assertIn("+(ba[acodec^=opus][protocol=https]/", spec)
+        self.assertTrue(engine.format_spec(2160, True).startswith("(bv[height<=2160][vcodec^=av01][protocol=https]/"))
+
+    def test_hls(self):
+        """Live: YouTube's whole playlist. A video that only came as one HLS stream: that stream's playlist"""
+        hls = {"format_id": "96", "ext": "mp4", "vcodec": "avc1.640028", "acodec": "mp4a.40.2", "height": 1080,
+               "protocol": "m3u8_native", "url": "https://m.example/variant/96",
+               "manifest_url": "https://m.example/master", "http_headers": {"User-Agent": "x"}}
+        for info, path, live in (
+                (dict(hls, title="Live", is_live=True, live_status="is_live"), "https://m.example/master", True),
+                (dict(hls, title="Old", is_live=False, live_status="not_live"), "https://m.example/variant/96", False)):
+            self.publish_ytdlp(info, info["title"])
+            self.now[0] += 7 * 3600
+            e = self.make()
+            e.prepare()
+            result = e.lookup("x", 1080, False)
+            self.assertEqual((result["path"], result["live"]), (path, live))
+            self.assertEqual(result["mimetype"], "application/vnd.apple.mpegurl")
 
 
 if __name__ == "__main__":

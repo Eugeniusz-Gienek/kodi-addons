@@ -77,14 +77,17 @@ def runtime_choices(system, machine, bits):
 
 def format_spec(max_height, av1):
     """yt-dlp's format choice: the best video-only stream up to max_height in a codec the device decodes (VP9,
-    then H.264; AV1 first only where allowed), with the best sound (yt-dlp puts the original language first);
-    a stream with both, for live streams"""
+    then H.264; AV1 first only where allowed), with the best sound (yt-dlp puts the original language first).
+    Only plain HTTPS streams: those get a manifest of our own, with exactly these two in it. YouTube's HLS
+    formats name VP9 "vp09" and come as one playlist with all the streams, where InputStream Adaptive picks the
+    sound itself. A stream with both is left for live streams, which come only as HLS"""
     height = int(max_height)
-    codecs = (["av01"] if av1 else []) + ["vp09", "vp9", "avc1"]
-    video = "/".join("bv[height<=%d][vcodec^=%s]" % (height, c) for c in codecs)
+    codecs = (["av01"] if av1 else []) + ["vp9", "vp09", "avc1"]
+    video = "/".join("bv[height<=%d][vcodec^=%s][protocol=https]" % (height, c) for c in codecs)
     if not av1:
-        video += "/bv[height<=%d][vcodec!^=av01]" % height
-    return "(%s)+(ba[acodec^=opus]/ba[acodec^=mp4a]/ba)/b[height<=%d]/b" % (video, height)
+        video += "/bv[height<=%d][vcodec!^=av01][protocol=https]" % height
+    audio = "ba[acodec^=opus][protocol=https]/ba[acodec^=mp4a][protocol=https]/ba[protocol=https]"
+    return "(%s)+(%s)/b[height<=%d]/b" % (video, audio, height)
 
 
 def _sha256(path):
@@ -352,9 +355,14 @@ class Engine(object):
         result = {"title": info.get("title") or "", "artist": info.get("artist") or info.get("uploader") or "",
                   "thumbnail": info.get("thumbnail") or "", "duration": info.get("duration") or 0,
                   "live": bool(info.get("is_live")), "headers": urlencode(headers, quote_via=quote)}
-        if any(str(f.get("protocol", "")).startswith("m3u8") for f in formats):
-            fmt = formats[0]
-            result.update(path=fmt.get("manifest_url") or fmt["url"], mimetype="application/vnd.apple.mpegurl")
+        hls = [f for f in formats if str(f.get("protocol", "")).startswith("m3u8")]
+        if hls:
+            # A live stream: YouTube's whole playlist, so InputStream Adaptive can follow the connection. Anything
+            # else that only came as HLS: that one stream's own playlist, so it plays what yt-dlp chose
+            live = result["live"] or info.get("live_status") == "is_live"
+            fmt = hls[0]
+            path = (fmt.get("manifest_url") or fmt["url"]) if live or len(formats) > 1 else fmt["url"]
+            result.update(path=path, mimetype="application/vnd.apple.mpegurl", live=live)
             return result
         video = next((f for f in formats if f.get("vcodec") not in (None, "none")), formats[0])
         audio = next((f for f in formats if f is not video and f.get("acodec") not in (None, "none")), None)
