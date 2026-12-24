@@ -197,9 +197,10 @@ def pick_name(info, fallback="video"):
             if group.lower().strip("()[]") not in track.lower() and not re.search(
                     r"official|video|lyric|visuali[sz]er|audio|hd|4k|uhd", group, re.I):
                 base += " " + group
-    elif title and DASH_RE.search(title):
-        t_artist, t_title = DASH_RE.split(title, 1)
-        base = title
+    elif title and _parse_title(title)[0]:
+        # mvtag's reading of it: "ARTIST - Title", also "ARTIST 'Title' - Official Video" as labels name them
+        t_artist, t_title = _parse_title(title)
+        base = "%s - %s" % (t_artist, t_title)
     elif title and channel:
         base, t_artist, t_title = "%s - %s" % (channel, title), channel, title
     else:
@@ -211,6 +212,11 @@ def pick_name(info, fallback="video"):
     tags = {"title": t_title.strip(), "artist": t_artist.strip(), "album": info.get("album") or "",
             "date": date, "purl": url, "comment": url}
     return safe_fn(base), tags
+
+
+def _parse_title(title):
+    from . import mvtag
+    return mvtag.parse_stem(title)
 
 
 def free_name(folder, base, ext=".mkv"):

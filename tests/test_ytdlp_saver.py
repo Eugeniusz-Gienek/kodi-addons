@@ -180,6 +180,31 @@ class SaverTest(unittest.TestCase):
         self.assertEqual(options["format_sort"], ["hdr:sdr", "res:2160", "fps", "vcodec:vp9", "br"])
         self.assertIn("ba[format_id!*=drc]", options["format"])
 
+    def test_save_label_title(self):
+        """YouTube's title as earMUSIC writes it, and MusicBrainz doesn't know the video's address: found by
+        artist and the quoted title instead"""
+        FakeYoutubeDL.info = dict(FakeYoutubeDL.info, id="H46CY5RgVCU", channel="earMUSIC", uploader="earMUSIC",
+                                  title="TARJA 'Last Christmas' - Official Video")
+        last = dict(RECORDING, id="rec-2", title="Last Christmas", **{"first-release-date": "2023-11-10"})
+        asked = []
+
+        def web(self, url, interval, data=None, cache_key=None, cache_if=None):
+            asked.append(url)
+            if "/url?" in url:
+                return {"relations": []}  # no video linked to a recording
+            if "/recording?" in url and "Last+Christmas" in url and "TARJA" in url:
+                return {"recordings": [last]}
+            if "/artist/art-1" in url:
+                return {"aliases": [], "genres": [{"name": "symphonic metal", "count": 9}]}
+            return {"recordings": []}
+        mvtag.Web.json = web
+        result = self.make().save("H46CY5RgVCU", self.library)
+        self.assertEqual((result["file"], result["status"], result["artists"]),
+                         ("TARJA - Last Christmas.mkv", "musicbrainz", ["Tarja"]))
+        nfo = open(os.path.join(self.library, "TARJA - Last Christmas.nfo"), encoding="utf-8").read()
+        self.assertIn("<title>Last Christmas</title>", nfo)
+        self.assertIn("<artist>Tarja</artist>", nfo)
+
     def test_save_4k_converted(self):
         """Above 1080p in VP9: HEVC on the graphics chip (here the CPU's encoder stands in for VAAPI)"""
         FakeYoutubeDL.made = {"size": "2560x1440", "vcodec": "vp9"}
@@ -271,6 +296,8 @@ class NamingTest(unittest.TestCase):
         self.assertEqual(base, "LYRIEL - Odyssey of Dreams (Metal Version)")
         self.assertEqual((tags["date"], tags["purl"]), ("2024-01-05", "https://www.youtube.com/watch?v=XL-s_IzakAk"))
         self.assertEqual(saver.pick_name({"title": "TARJA - Dark Christmas"})[0], "TARJA - Dark Christmas")
+        base, tags = saver.pick_name({"title": "TARJA 'Last Christmas' - Official Video", "channel": "earMUSIC"})
+        self.assertEqual((base, tags["artist"], tags["title"]), ("TARJA - Last Christmas", "TARJA", "Last Christmas"))
         self.assertEqual(saver.pick_name({"title": "Zoloto", "channel": "The Hardkiss Official"})[0],
                          "The Hardkiss - Zoloto")
         self.assertEqual(saver.pick_name({"title": "Hey: you?", "channel": "BandVEVO"})[0], "Band - Hey - you")

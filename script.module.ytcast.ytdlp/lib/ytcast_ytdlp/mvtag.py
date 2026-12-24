@@ -429,13 +429,48 @@ def clean_title(raw):
     return t, quals, feats
 
 
+# ARTIST 'Title' - Official Video, as some labels name their videos (an apostrophe inside the title is fine:
+# the closing quote is the one followed by a space, punctuation or the end)
+QUOTED_RE = re.compile(r"^(?P<artist>[^'\"\u2018\u201c\u201e]*?\S)\s+['\"\u2018\u201c\u201e](?P<title>.+?)"
+                       r"['\"\u2019\u201d](?=\s|$|[-\u2013\u2014|(\[:,.!?])(?P<rest>.*)$")
+LEADING_QUOTED_RE = re.compile(r"^['\"\u2018\u201c\u201e](.+?)['\"\u2019\u201d](?=\s|$)")
+
+
+QUOTED_NEXT_RE = re.compile(r"^\s*(?:$|[-\u2013\u2014|(\[:]|(?:feat\.?|fet\.|ft\.?|featuring)\s)", re.I)
+
+
+def split_quoted(s):
+    """('ARTIST', 'Title (qualifiers) feat. guests') for 'ARTIST "Title" - Official Video'; None when s isn't
+    like that. After the closing quote comes a dash, a bracket, a guest or nothing (so 'Johnny 'Guitar' Watson -
+    Song' isn't taken apart); what follows it is noise, a qualifier, guests, or a description, which is dropped
+    ('- our second single')"""
+    m = QUOTED_RE.match(s)
+    if not m or SEP_RE.search(m.group("artist")) or not QUOTED_NEXT_RE.match(m.group("rest")):
+        return None
+    left, quals, feats = clean_title(m.group("rest").strip(" -\u2013\u2014|:"))
+    left = left.strip(" -\u2013\u2014|:")
+    guests = GROUP_FEAT.match(left)
+    if guests:
+        feats += [n for n in map(clean_person, split_people(guests.group(1))) if n]
+    elif left and classify_group(left)[0] == "qual":
+        quals.append(classify_group(left)[1])
+    title = m.group("title").strip() + "".join(" (%s)" % q for q in quals)
+    if feats:
+        title += " feat. " + join_names(feats)
+    return m.group("artist").strip(), title
+
+
 def parse_stem(stem):
     s = strip_symbols(YTID_RE.sub("", stem))
     if " " not in s and "_" in s:
         s = s.replace("_", " ")
+    quoted = split_quoted(s)
+    if quoted:
+        return quoted
     m = SEP_RE.search(s)
     if m and m.start() > 0:
-        return s[:m.start()].strip(), s[m.end():].strip()
+        # 'Ayreon - "The Day That the World Breaks Down" (Official Video)': without the quotes
+        return s[:m.start()].strip(), LEADING_QUOTED_RE.sub(r"\1", s[m.end():].strip())
     return None, s
 
 
