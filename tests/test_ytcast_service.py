@@ -56,10 +56,12 @@ class Kodi(object):
         self.lookup_gate.set()
         self.progress = []  # what Kodi's small progress bar showed: (percent, message), None when closed
         self.home = {}  # Window(Home)'s properties
+        self.files = set()  # paths xbmcvfs.exists finds
         self.browsed = []
         self.browse_answer = ""
         self.title, self.artist = "Dark Christmas", "TARJA"
         self.select_answer = 0
+        self.progress_headings = []
         self.selects = []
         self.rpc_calls = []
         self.opened_settings = 0
@@ -212,14 +214,19 @@ class Kodi(object):
             def getProperty(self, key):
                 return kodi.home.get(key, "")
 
+            def clearProperty(self, key):
+                kodi.home.pop(key, None)
+
         xbmcgui.Window = Window
 
         class DialogProgressBG(object):
             def create(self, heading, message=""):
                 kodi.progress.append((0, message))
+                kodi.progress_headings.append(heading)
 
             def update(self, percent=0, heading=None, message=None):
                 kodi.progress.append((percent, message))
+                kodi.progress_headings.append(heading)
 
             def close(self):
                 kodi.progress.append(None)
@@ -265,6 +272,7 @@ class Kodi(object):
         places = {"special://logpath": kodi.data,
                   "special://profile/addon_data/plugin.video.youtube": os.path.join(kodi.data, "youtube")}
         xbmcvfs.translatePath = lambda path: places.get(path, path)
+        xbmcvfs.exists = lambda path: path in kodi.files or os.path.exists(path)
         engine = types.ModuleType("ytcast_ytdlp")
 
         class Engine(object):
@@ -698,22 +706,41 @@ class ServiceTest(unittest.TestCase):
         self.service.player.onAVStarted()
         self.assertTrue(wait_for(lambda: k.home.get("ytcast.video_id") == "dlrQFzLneY4"))
 
-    def fake_saver(self, fail=None):
+    def queue(self):
+        return json.loads(self.kodi.home.get("ytcast.save.queue") or '{"jobs": [], "done": []}')
+
+    def fake_saver(self, fail=None, in_library=True, gate=None):
         saves = []
+        seen = self.seen_states = []
+        home = self.kodi.home
+        test = self
 
         class Saver(object):
             def save(self, video_id, library, max_height=2160, hevc=True, av1=False, status=None, cancelled=None):
                 saves.append((video_id, library, max_height, hevc))
+                if gate is not None:
+                    while not gate.is_set():
+                        if cancelled():
+                            raise Exception("stopped")
+                        time.sleep(0.01)
                 for step, fraction in (("looking", None), ("video", 0.5), ("audio", 1.0), ("convert", 0.4),
-                                       ("tagging", None)):
+                                       ("tagging", None), ("library", None)):
                     status(step, fraction)
                     time.sleep(0.02)
+                    running = {}
+                    for _ in range(100):  # what a remote app reads, once Kodi's thread has had the news
+                        running = (test.queue()["jobs"] or [{}])[0]
+                        if running.get("step") == step:
+                            break
+                        time.sleep(0.01)
+                    seen.append((running.get("state"), running.get("step"), running.get("percent")))
                 if fail:
                     error = Exception("no ffmpeg here")
                     error.kind = fail
                     raise error
-                return {"file": "TARJA - Dark Christmas.mkv", "title": "Dark Christmas", "artists": ["Tarja"],
-                        "status": "musicbrainz", "sure": True, "note": "", "kept": None}
+                return {"file": video_id == "dlrQFzLneY4" and "TARJA - Dark Christmas.mkv" or video_id + ".mkv",
+                        "title": "Dark Christmas", "artists": ["Tarja"], "status": "musicbrainz", "sure": True,
+                        "note": "", "kept": None, "in_library": in_library}
         self.service.player.saver = lambda: Saver()
         return saves
 
@@ -747,6 +774,23 @@ class ServiceTest(unittest.TestCase):
         self.assertTrue(any(x and x[0] == 50 and "#30155" in x[1] for x in k.progress))  # half the video
         self.assertIsNone(k.progress[-1])
         self.assertTrue(any("TARJA - Dark Christmas" in n for n in k.notes if "#30162" in n))
+        # what remote apps read of it: each step as it went, then the result
+        self.assertEqual(self.seen_states, [("saving", "looking", -1), ("saving", "video", 50),
+                                            ("saving", "audio", 100), ("saving", "convert", 40),
+                                            ("saving", "tagging", -1), ("saving", "library", -1)])
+        self.assertTrue(any("#30173" in m for m in shown))
+        self.assertTrue(wait_for(lambda: self.queue()["done"]))
+        done = self.queue()["done"][0]
+        self.assertEqual(self.queue()["jobs"], [])
+        self.assertEqual({key: done[key] for key in ("id", "video_id", "state", "where", "title", "file", "sure",
+                                                       "in_library")},
+                         {"id": 1, "video_id": "dlrQFzLneY4", "state": "done", "where": "box",
+                          "title": "TARJA - Dark Christmas", "file": "TARJA - Dark Christmas", "sure": True,
+                          "in_library": True})
+        self.assertIn("#30162", done["message"])
+        # saved before: remotes can tell while it plays, once the file is there
+        k.files.add(os.path.join("/media/KitchenMedia/Wideo", "TARJA - Dark Christmas.mkv"))
+        self.assertTrue(wait_for(lambda: k.home.get("ytcast.saved") == "TARJA - Dark Christmas.mkv"))
         self.service.player.onPlayBackEnded()
         k.playing = False
         self.assertTrue(wait_for(lambda: k.home.get("ytcast.video_id") == ""))
@@ -806,6 +850,124 @@ class ServiceTest(unittest.TestCase):
         self.assertTrue(wait_for(lambda: self.service.receiver is not None))
         self.service.monitor.onNotification("kinopilot", "Other.ytcast.save", '{"confirmed": true}')
         self.assertTrue(wait_for(lambda: any("#30151" in n for n in k.notes)))
+        self.service.monitor.onNotification("kinopilot", "Other.ytcast.save", '{"confirmed": true, "ask": "a1"}')
+        self.assertTrue(wait_for(lambda: k.home.get("ytcast.save.answer")))
+        self.assertEqual(json.loads(k.home["ytcast.save.answer"]), {"ask": "a1", "answer": "nothing"})
+
+    def test_save_not_in_the_library(self):
+        """Saved, but Kodi's library scan didn't take it: the TV says how to fix that, remote apps can tell"""
+        k = self.kodi
+        k.addons = {"plugin.video.youtube", "script.module.ytcast.ytdlp", "inputstream.adaptive"}
+        k.settings.update(library="/media/KitchenMedia/Wideo")
+        self.service.settings_changed = True
+        self.cast_playing()
+        self.fake_saver(in_library=False)
+        self.service.monitor.onNotification("kinopilot", "Other.ytcast.save", '{"confirmed": true}')
+        self.assertTrue(wait_for(lambda: any("#30174" in n for n in k.notes)))
+        self.assertTrue(wait_for(lambda: self.queue()["done"]))
+        self.assertIs(self.queue()["done"][0]["in_library"], False)
+
+    def test_save_queue_from_a_remote(self):
+        """Saves wait their turn: a remote sees them (ytcast.save.queue), gets an answer to each ask, can't add the
+        same video twice, and can reorder and take them back"""
+        k = self.kodi
+        k.addons = {"plugin.video.youtube", "script.module.ytcast.ytdlp", "inputstream.adaptive"}
+        k.settings.update(library="/media/KitchenMedia/Wideo")
+        self.service.settings_changed = True
+        self.cast_playing()
+        gate = threading.Event()
+        saves = self.fake_saver(gate=gate)
+
+        def ask(token):
+            self.service.monitor.onNotification("kinopilot", "Other.ytcast.save",
+                                                json.dumps({"confirmed": True, "ask": token}))
+            self.assertTrue(wait_for(lambda: '"%s"' % token in k.home.get("ytcast.save.answer", "")))
+            return json.loads(k.home["ytcast.save.answer"])
+        self.assertEqual(ask("one"), {"ask": "one", "answer": "queued", "id": 1, "ahead": 0})
+        self.assertEqual(ask("again"), {"ask": "again", "answer": "duplicate", "id": 1})  # already saving
+        self.assertTrue(any("#30176" in n for n in k.notes))
+        # two more casts get in the queue behind it
+        for video, token in (("aaaaaaaaaaa", "two"), ("bbbbbbbbbbb", "three")):
+            self.service.receiver.playlist.current = dict(self.service.receiver.playlist.current, id=video)
+            self.assertTrue(wait_for(lambda: k.home.get("ytcast.video_id") == video))
+            self.assertEqual(ask(token)["answer"], "queued")
+        self.assertTrue(wait_for(lambda: len(self.queue()["jobs"]) == 3))
+        self.assertEqual([(j["video_id"], j["state"]) for j in self.queue()["jobs"]],
+                         [("dlrQFzLneY4", "saving"), ("aaaaaaaaaaa", "waiting"), ("bbbbbbbbbbb", "waiting")])
+        self.assertTrue(any(h and "#30178" in h for h in k.progress_headings))  # "2 waiting" on the TV
+        ids = {j["video_id"]: j["id"] for j in self.queue()["jobs"]}
+        self.service.monitor.onNotification("kinopilot", "Other.ytcast.save_move",
+                                            json.dumps({"id": ids["bbbbbbbbbbb"], "position": 0}))
+        self.assertTrue(wait_for(lambda: self.queue()["jobs"][1]["video_id"] == "bbbbbbbbbbb"))
+        self.service.monitor.onNotification("kinopilot", "Other.ytcast.save_cancel",
+                                            json.dumps({"id": ids["aaaaaaaaaaa"]}))
+        self.assertTrue(wait_for(lambda: len(self.queue()["jobs"]) == 2))
+        self.assertEqual(self.queue()["done"][0]["state"], "cancelled")
+        gate.set()
+        self.assertTrue(wait_for(lambda: not self.queue()["jobs"]))
+        self.assertEqual([v for v, _, _, _ in saves], ["dlrQFzLneY4", "bbbbbbbbbbb"])
+        self.assertEqual([(j["video_id"], j["state"]) for j in self.queue()["done"]],
+                         [("bbbbbbbbbbb", "done"), ("dlrQFzLneY4", "done"), ("aaaaaaaaaaa", "cancelled")])
+
+    def test_save_stopped_from_a_remote(self):
+        k = self.kodi
+        k.addons = {"plugin.video.youtube", "script.module.ytcast.ytdlp", "inputstream.adaptive"}
+        k.settings.update(library="/media/KitchenMedia/Wideo")
+        self.service.settings_changed = True
+        self.cast_playing()
+        self.fake_saver(gate=threading.Event())
+        self.service.monitor.onNotification("kinopilot", "Other.ytcast.save", '{"confirmed": true}')
+        self.assertTrue(wait_for(lambda: self.queue()["jobs"]))
+        self.service.monitor.onNotification("kinopilot", "Other.ytcast.save_cancel",
+                                            json.dumps({"id": self.queue()["jobs"][0]["id"]}))
+        self.assertTrue(wait_for(lambda: self.queue()["done"] and not self.queue()["jobs"]))
+        self.assertEqual(self.queue()["done"][0]["state"], "cancelled")
+        self.assertIsNone(k.progress[-1])  # the TV's bar went
+
+    def test_saved_before(self):
+        """A video saved before (and still there): the TV asks before saving it again, unless the remote says
+        "again" (it asked already)"""
+        k = self.kodi
+        k.addons = {"plugin.video.youtube", "script.module.ytcast.ytdlp", "inputstream.adaptive"}
+        k.settings.update(library="/media/KitchenMedia/Wideo")
+        self.service.settings_changed = True
+        self.service.saved.set("dlrQFzLneY4", {"file": "TARJA - Dark Christmas.mkv", "at": 1,
+                                               "library": "/media/KitchenMedia/Wideo"})
+        self.cast_playing()
+        self.assertEqual(k.home.get("ytcast.saved"), "")  # the file is gone: not saved any more
+        k.files.add("/media/KitchenMedia/Wideo/TARJA - Dark Christmas.mkv")
+        self.assertTrue(wait_for(lambda: k.home.get("ytcast.saved") == "TARJA - Dark Christmas.mkv"))
+        saves = self.fake_saver()
+        k.answer = False
+        self.service.monitor.onNotification("kinopilot", "Other.ytcast.save", '{"confirmed": true, "ask": "x"}')
+        self.assertTrue(wait_for(lambda: '"cancelled"' in k.home.get("ytcast.save.answer", "")))
+        self.assertTrue(any("#30177" in q[0] for q in k.questions))
+        self.assertEqual(saves, [])
+        questions = len(k.questions)
+        self.service.monitor.onNotification("kinopilot", "Other.ytcast.save",
+                                            '{"confirmed": true, "again": true, "ask": "y"}')
+        self.assertTrue(wait_for(lambda: '"queued"' in k.home.get("ytcast.save.answer", "")))
+        self.assertEqual(len(k.questions), questions)  # not asked again
+        self.assertTrue(wait_for(lambda: saves))
+
+    def test_program_menu_queue(self):
+        """The program menu lists the saves; one picked there can be stopped"""
+        k = self.kodi
+        from ytcast import menu
+        importlib.reload(menu)
+        k.home["ytcast.save.queue"] = json.dumps({"jobs": [
+            {"id": 4, "video_id": "dlrQFzLneY4", "title": "TARJA - Dark Christmas", "state": "saving",
+             "step": "video", "percent": 30, "where": "box"},
+            {"id": 5, "video_id": "aaaaaaaaaaa", "title": "Nemo", "state": "waiting", "where": "box"}], "done": []})
+        k.home["ytcast.video_id"] = "dlrQFzLneY4"  # already being saved: no Save "..." for it
+        k.home["ytcast.title"] = "TARJA - Dark Christmas"
+        k.select_answer = 1
+        k.answer = True
+        menu.main()
+        self.assertEqual(k.selects[-1], ["#30179 TARJA - Dark Christmas (30%)", "#30180 Nemo", "#30147 %s"])
+        self.assertTrue(any("#30182" in q[0] and "Nemo" in q[0] for q in k.questions))
+        self.assertTrue(any(c["method"] == "JSONRPC.NotifyAll" and c["params"]["message"] == "ytcast.save_cancel"
+                            and c["params"]["data"] == {"id": 5} for c in k.rpc_calls))
 
     def test_save_needs_ffmpeg(self):
         """No ffmpeg on LibreELEC: Kodi offers LibreELEC's ffmpeg tools"""
@@ -828,6 +990,9 @@ class ServiceTest(unittest.TestCase):
         self.cast_playing()
         self.service.monitor.onNotification("kinopilot", "Other.ytcast.save", '{"confirmed": true}')
         self.assertTrue(wait_for(lambda: "InstallAddon(script.module.ytcast.ytdlp)" in k.builtins))
+        self.service.monitor.onNotification("kinopilot", "Other.ytcast.save", '{"confirmed": true, "ask": "b2"}')
+        self.assertTrue(wait_for(lambda: k.home.get("ytcast.save.answer")))
+        self.assertEqual(json.loads(k.home["ytcast.save.answer"])["answer"], "engine")
 
     def test_ytdlp_cant_get_it(self):
         """yt-dlp can't get the video: a second try, then the TV says so (no sign-in for yt-dlp)"""

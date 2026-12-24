@@ -1,22 +1,23 @@
 # Copyright 2026 Eugeniusz-Gienek
 # Licensed under the MIT License, see LICENSE.txt
 """Saving casts into the library, one at a time, on a thread of its own (a save takes minutes): on this box with the
-yt-dlp add-on's saver, or by handing the link to an mvget server, which does it there. What happens goes to
-post("saving", data), which hands it to Kodi's thread:
+yt-dlp add-on's saver, or by handing the link to an mvget server, which does it there. The saves wait in a queue that
+can be looked at (snapshot), reordered (move) and taken back (cancel). What happens goes to post("saving", data),
+which hands it to Kodi's thread:
 
-  {"state": "progress", "job", "step", "fraction"}   step: looking, video, audio, convert, repack, tagging, sent,
-                                                      or mvget's own words (with "mvget": True)
-  {"state": "done", "job", "result"}                 result: file, title, artists, sure, note, kept
+  {"state": "progress", "job", "step", "fraction"}   step: looking, video, audio, convert, repack, tagging, library,
+                                                      sent, or mvget's own words (with "mvget": True)
+  {"state": "done", "job", "result"}                 result: file, title, artists, sure, note, kept, in_library
   {"state": "failed", "job", "kind", "error"}        kind: python, ffmpeg, folder, space, lookup, download,
                                                       convert, tagging, mvget, other
   {"state": "cancelled", "job"}
+  {"state": "queue", "job"}                          the waiting ones changed (one added, moved or taken off)
 
 Plain Python, no Kodi.
 """
 
 import base64
 import json
-import queue
 import threading
 import time
 import urllib.error
@@ -24,6 +25,7 @@ import urllib.request
 
 SURE = {"musicbrainz", "acoustid", "override"}
 PROGRESS_EVERY = 1.0  # seconds between progress reports of the same step
+DONE_KEPT = 10  # finished saves the snapshot still lists
 
 
 class MvgetError(Exception):
@@ -39,7 +41,7 @@ def _cancelled(e):
 
 
 class Saving(object):
-    """make_saver(): the yt-dlp add-on's Saver (raises when it can't be had). job: {"video_id", "title", "how"
+    """make_saver(): the yt-dlp add-on's Saver (raises when it can't be had). job: {"id", "video_id", "title", "how"
     ("box" or "mvget"), "library", "quality", "hevc", "av1", "mvget": {"url", "user", "password"}}"""
 
     def __init__(self, post, log, make_saver, opener=None, poll=5, clock=time.time):
@@ -49,61 +51,141 @@ class Saving(object):
         self.urlopen = opener or (lambda request, timeout: urllib.request.urlopen(request, timeout=timeout))
         self.poll = poll
         self.clock = clock
-        self.jobs = queue.Queue()
+        self.lock = threading.Condition()
+        self.waiting = []
         self.current = None
-        self.cancel = threading.Event()
+        self.finished = []  # newest first
+        self.cancel = threading.Event()  # the running save is given up
+        self.stopping = False
         self.thread = None
         self.reported = (None, 0.0)
 
     def save(self, job):
         """Queues job; returns how many go before it (0: it starts now)"""
-        ahead = self.jobs.qsize() + (1 if self.current else 0)
-        if self.thread is None or not self.thread.is_alive():
-            self.cancel.clear()
-            self.thread = threading.Thread(target=self._run, name="ytcast-save", daemon=True)
-            self.thread.start()
-        self.jobs.put(job)
+        with self.lock:
+            ahead = len(self.waiting) + (1 if self.current else 0)
+            job.setdefault("id", id(job))
+            job["state"] = "waiting"
+            self.waiting.append(job)
+            self.stopping = False
+            if self.thread is None or not self.thread.is_alive():
+                self.thread = threading.Thread(target=self._run, name="ytcast-save", daemon=True)
+                self.thread.start()
+            self.lock.notify_all()
+        if ahead:
+            self.post("saving", {"state": "queue", "job": job})
         return ahead
 
     def busy(self):
-        return bool(self.current) or not self.jobs.empty()
+        with self.lock:
+            return bool(self.current) or bool(self.waiting)
+
+    def find(self, video_id):
+        """The save of that video that's running or waiting, or None"""
+        with self.lock:
+            for job in ([self.current] if self.current else []) + self.waiting:
+                if job["video_id"] == video_id:
+                    return job
+        return None
+
+    def cancel_job(self, job_id):
+        """Takes a waiting save off the queue, or gives up the running one (mvget: one it hasn't started is taken
+        off there too). Returns "waiting", "running" or None (no such save)."""
+        with self.lock:
+            if self.current is not None and self.current["id"] == job_id:
+                self.current["cancelled"] = True
+                self.cancel.set()
+                return "running"
+            job = next((j for j in self.waiting if j["id"] == job_id), None)
+            if job is None:
+                return None
+            self.waiting.remove(job)
+            self._finish(job, "cancelled")
+        self.log("saving %s taken off the queue" % job["video_id"])
+        self.post("saving", {"state": "cancelled", "job": job})
+        return "waiting"
+
+    def move(self, job_id, position):
+        """Puts a waiting save at that place among the waiting ones (0: next); False if it isn't waiting"""
+        with self.lock:
+            job = next((j for j in self.waiting if j["id"] == job_id), None)
+            if job is None:
+                return False
+            self.waiting.remove(job)
+            self.waiting.insert(max(0, min(int(position), len(self.waiting))), job)
+        self.post("saving", {"state": "queue", "job": job})
+        return True
+
+    def snapshot(self):
+        """{"jobs": the running save first, then the waiting ones, "done": the last finished ones, newest first},
+        copies of the jobs with what remotes may see"""
+        with self.lock:
+            jobs = ([self.current] if self.current else []) + list(self.waiting)
+            return {"jobs": [self._shown(j) for j in jobs], "done": [self._shown(j) for j in self.finished]}
+
+    @staticmethod
+    def _shown(job):
+        keys = ("id", "video_id", "title", "how", "state", "step", "fraction", "result", "kind", "error",
+                "message", "at")
+        return {k: job[k] for k in keys if k in job}
 
     def stop(self, timeout=None):
-        """Cancels what's running and what waits; waits timeout seconds for it to end (None: doesn't wait)"""
-        self.cancel.set()
-        while True:
-            try:
-                self.jobs.get_nowait()
-            except queue.Empty:
-                break
-        self.jobs.put(None)
+        """Gives up what's running and what waits; waits timeout seconds for it to end (None: doesn't wait)"""
+        with self.lock:
+            self.stopping = True
+            self.waiting = []
+            if self.current is not None:
+                self.current["cancelled"] = True
+            self.cancel.set()
+            self.lock.notify_all()
         if timeout and self.thread:
             self.thread.join(timeout)
 
+    def _finish(self, job, state, **more):
+        """With the lock: job is over"""
+        job.update(more, state=state, at=int(self.clock()))
+        self.finished.insert(0, job)
+        del self.finished[DONE_KEPT:]
+
     def _run(self):
         while True:
-            job = self.jobs.get()
-            if job is None:
-                return
-            self.current = job
+            with self.lock:
+                while not self.waiting and not self.stopping:
+                    self.lock.wait()
+                if self.stopping:
+                    return
+                job = self.waiting.pop(0)
+                job["state"] = "saving"
+                self.current = job
+                self.cancel.clear()
             self.reported = (None, 0.0)
+            news = None
             try:
                 if job.get("how") == "mvget":
                     result = self._mvget(job)
                 else:
                     result = self._box(job)
-                self.post("saving", {"state": "done", "job": job, "result": result})
                 self.log("saved %s as %s" % (job["video_id"], result.get("file")))
+                news = {"state": "done", "job": job, "result": result}
+                with self.lock:
+                    self._finish(job, "done", result=result)
             except Exception as e:
-                if _cancelled(e) or self.cancel.is_set():
+                if _cancelled(e) or job.get("cancelled"):
                     self.log("saving %s stopped" % job["video_id"])
-                    self.post("saving", {"state": "cancelled", "job": job})
+                    news = {"state": "cancelled", "job": job}
+                    with self.lock:
+                        self._finish(job, "cancelled")
                 else:
                     kind = getattr(e, "kind", "other")
                     self.log("saving %s failed (%s): %s" % (job["video_id"], kind, e))
-                    self.post("saving", {"state": "failed", "job": job, "kind": kind, "error": str(e)})
+                    news = {"state": "failed", "job": job, "kind": kind, "error": str(e)}
+                    with self.lock:
+                        self._finish(job, "failed", kind=kind, error=str(e))
             finally:
-                self.current = None
+                with self.lock:
+                    self.current = None
+            if news:
+                self.post("saving", news)
 
     def _progress(self, job, step, fraction=None, mvget=False):
         now = self.clock()
@@ -111,6 +193,7 @@ class Saving(object):
         if step == last_step and now - last_time < PROGRESS_EVERY:
             return
         self.reported = (step, now)
+        job["step"], job["fraction"] = step, fraction
         self.post("saving", {"state": "progress", "job": job, "step": step, "fraction": fraction, "mvget": mvget})
 
     # --- on this box
@@ -142,9 +225,15 @@ class Saving(object):
             raise MvgetError("mvget didn't queue it")
         self.log("sent %s to mvget at %s (job %s)" % (job["video_id"], base, queued))
         self._progress(job, "sent")
+        found = None
         while True:
             if self.cancel.wait(self.poll):
-                raise Cancelled()  # mvget goes on with it; only the watching stops
+                if found is None or found.get("status") == "queued":  # not started there: taken off there too
+                    try:
+                        self._http(base + "/api/remove", headers, {"id": queued})
+                    except MvgetError as e:
+                        self.log("mvget kept job %s: %s" % (queued, e))
+                raise Cancelled()  # one mvget has started goes on there; only the watching stops
             found = next((j for j in self._http(base + "/api/jobs", headers).get("jobs") or []
                           if j.get("id") == queued), None)
             if found is None:

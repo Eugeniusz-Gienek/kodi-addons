@@ -382,3 +382,43 @@ msgstr "mvget nie mógł go przyjąć: %s"
 msgctxt "#30172"
 msgid "Couldn't save the video: %s"
 msgstr "Nie udało się zapisać filmu: %s"
+
+msgctxt "#30173"
+msgid "Adding it to Kodi's library"
+msgstr "Dodawanie do biblioteki Kodi"
+
+msgctxt "#30174"
+msgid "Saved as %s, but Kodi didn't add it to its library. In Kodi, add the folder to Videos with its content set to music videos."
+msgstr "Zapisano jako %s, ale Kodi nie dodał go do biblioteki. Dodaj ten folder w Kodi do Wideo z zawartością ustawioną na teledyski."
+
+msgctxt "#30175"
+msgid "Saving needs the yt-dlp add-on for YouTube Cast Receiver; Kodi offers to install it."
+msgstr "Do zapisywania potrzebny jest dodatek yt-dlp dla YouTube Cast Receiver; Kodi proponuje jego instalację."
+
+msgctxt "#30176"
+msgid "Already in the saving queue: %s"
+msgstr "Już jest w kolejce zapisywania: %s"
+
+msgctxt "#30177"
+msgid "Already saved as %s. Save it again?"
+msgstr "Już zapisano jako %s. Zapisać jeszcze raz?"
+
+msgctxt "#30178"
+msgid "%d waiting"
+msgstr "czeka: %d"
+
+msgctxt "#30179"
+msgid "Saving now: %s"
+msgstr "Teraz zapisywany: %s"
+
+msgctxt "#30180"
+msgid "Waiting to be saved: %s"
+msgstr "Czeka na zapisanie: %s"
+
+msgctxt "#30181"
+msgid "Stop saving %s?"
+msgstr "Przerwać zapisywanie %s?"
+
+msgctxt "#30182"
+msgid "Take %s off the saving queue?"
+msgstr "Usunąć %s z kolejki zapisywania?"

@@ -27,8 +27,10 @@ Examples:
 Files:  ~/.config/mvtag/config.toml   (created on first run, see comments in it)
         ~/.config/mvtag/acoustid.conf (client = <app key>, user = <user key>)
         ~/.config/mvtag/kodi.conf     (optional: url = http://host:8080/jsonrpc,
-                                       user = kodi, password = ...) - with it, mvtag
-                                       tells Kodi what changed after --apply/--undo
+                                       user = kodi, password = ...) - mvtag tells
+                                       Kodi what changed after --apply/--undo; without
+                                       it, through Kodi's own port 9090 on the share's
+                                       machine (or this one), which needs no password
         ~/.cache/mvtag/               (cache, report.html, report.txt, logs, undo logs)
 Needs:  Python 3.11+, ffmpeg + ffprobe, sshfs for user@host:/path sources.
         It is a module too: YouTube Cast Receiver's yt-dlp add-on runs it on the
@@ -50,6 +52,7 @@ import os
 import re
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -63,7 +66,7 @@ import xml.etree.ElementTree as ET
 from datetime import datetime
 from pathlib import Path
 
-VERSION = "1.7"
+VERSION = "1.8"
 MB_API = "https://musicbrainz.org/ws/2/"
 ACOUSTID_API = "https://api.acoustid.org/v2/lookup"
 CAA_URL = "https://coverartarchive.org/release-group/{}/front-500"
@@ -2414,10 +2417,82 @@ class Kodi:
         while time.monotonic() - t0 < limit and self.scanning():
             time.sleep(2)
 
+    def wait_idle(self, limit=1800):
+        """Kodi's update command is a toggle: sent while Kodi scans or cleans the video library, it stops that
+        instead of scanning. So it waits until Kodi isn't busy with the library."""
+        t0 = time.monotonic()
+        while time.monotonic() - t0 < limit and self.scanning():
+            time.sleep(1)
+
+
+class KodiTcp(Kodi):
+    """Kodi's JSON-RPC over its TCP port (9090): what remote apps such as Kore use. No password, and on by
+    default for programs on Kodi's own machine; others need Settings - Services - Control - "Allow remote
+    control from applications on other systems"."""
+
+    def __init__(self, host, port=9090):
+        self.host, self.port = host, port
+        self.url = f"{host}:{port}"
+        self.serial = 0
+
+    def call(self, method, params=None, timeout=60):
+        self.serial += 1
+        ask = {"jsonrpc": "2.0", "id": self.serial, "method": method, "params": params or {}}
+        res = None
+        try:
+            with socket.create_connection((self.host, self.port), timeout=timeout) as sock:
+                sock.sendall(json.dumps(ask).encode())
+                decoder, data = json.JSONDecoder(), b""
+                while res is None:
+                    chunk = sock.recv(65536)
+                    if not chunk:
+                        raise OSError("Kodi closed the connection")
+                    data += chunk
+                    try:
+                        text = data.decode("utf-8")
+                    except UnicodeDecodeError:
+                        continue                # a character cut in two: wait for the rest
+                    pos = 0
+                    while res is None:          # Kodi sends its notifications on the same connection
+                        while pos < len(text) and text[pos].isspace():
+                            pos += 1
+                        try:
+                            obj, pos = decoder.raw_decode(text, pos)
+                        except ValueError:      # not all there yet
+                            break
+                        if isinstance(obj, dict) and obj.get("id") == self.serial:
+                            res = obj
+                    data = text[pos:].encode("utf-8")
+        except (OSError, ValueError) as e:
+            raise KodiError(f"can't reach Kodi at {self.url} ({e}) - check that it's running and remote "
+                            "control from applications is allowed in its settings")
+        if res.get("error"):
+            raise KodiError(f"{method}: {res['error'].get('message', res['error'])}")
+        return res.get("result")
+
+
+def kodi_host(source):
+    """The machine a user@host:/path source is on, else this one"""
+    m = re.match(r"^(?:[^@/]+@)?([^:/]+):/", source)
+    return m.group(1) if m else "localhost"
+
+
+def find_kodi_tcp(source, port=9090, wait=1.5):
+    """Kodi's TCP port on the share's machine, when something answers there"""
+    host = kodi_host(source)
+    try:
+        socket.create_connection((host, port), timeout=wait).close()
+    except OSError:
+        return None
+    return KodiTcp(host, port)
+
 
 def load_kodi(path, source):
     if not path.exists():
-        return None
+        kodi = find_kodi_tcp(source)
+        if kodi:
+            log(f"Kodi: no {path.name}, using Kodi's port 9090 on {kodi.host}", file_only=True)
+        return kodi
     conf = {}
     for line in path.read_text().splitlines():
         line = line.split("#", 1)[0].strip()
@@ -2425,8 +2500,7 @@ def load_kodi(path, source):
             k, v = line.split("=", 1)
             conf[k.strip()] = v.strip().strip("\"'")
     if not conf.get("url"):
-        m = re.match(r"^(?:[^@/]+@)?([^:/]+):/", source)
-        conf["url"] = f"http://{m.group(1) if m else 'localhost'}:8080/jsonrpc"
+        conf["url"] = f"http://{kodi_host(source)}:8080/jsonrpc"
     return Kodi(conf["url"], conf.get("user") or "kodi", conf.get("password") or "")
 
 
@@ -2505,6 +2579,7 @@ def kodi_sync(kodi, root, ops):
                     break
         scanned = False
         if vids:
+            kodi.wait_idle()  # a scan asked while Kodi scans or cleans would stop that instead
             kodi.call("VideoLibrary.Scan", {"directory": kodi_root or "", "showdialogs": False})
             kodi.wait_scan()
             scanned = True
@@ -2803,7 +2878,8 @@ def run(args, kodi=None):
                     "In Kodi: refresh the changed clips (Information -> Refresh)." if nfos else
                     "Kodi shows the new pictures within a day." if imgs else "")
             if (imgs or nfos or vids) and not kodi and not args.no_kodi:
-                hint += " (With a kodi.conf, mvtag does this for you - see the top of the script.)"
+                hint += (" (mvtag does this for you when Kodi allows remote control by applications, or"
+                         " with a kodi.conf - see the top of the script.)")
             log(f"done: {ok} ok, {fail} failed. {hint}".rstrip())
         log(f"to revert this run: mvtag {args.source} --undo {undo.path}")
         if args.json:

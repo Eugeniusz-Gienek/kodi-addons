@@ -39,6 +39,7 @@ COLOR_TAGS = [
     ("color_range", "-color_range", {"tv", "pc"}),
 ]
 SURE = {"musicbrainz", "acoustid", "override"}  # mvtag found it, or you told it
+LIBRARY_START = 15  # seconds a library scan gets to start before "it didn't take it" (a short one may be over)
 
 
 class SaveError(Exception):
@@ -251,7 +252,9 @@ class Saver(object):
 
     def save(self, video_id, library, max_height=2160, hevc=True, av1=False, status=None, cancelled=None):
         """Saves one video into library. status(step, fraction or None) as it goes: looking, video, audio,
-        convert, repack, tagging. Returns mvtag's word on it (file, title, artists, sure, ...).
+        convert, repack, tagging, library. Returns mvtag's word on it (file, title, artists, sure, ...) and
+        in_library: True once Kodi has it, False when Kodi's scan didn't take it (the folder isn't a music
+        video source there), None when that couldn't be told.
         Raises SaveError, or Cancelled when cancelled() turns true."""
         status = status or (lambda step, fraction=None: None)
         cancelled = cancelled or (lambda: False)
@@ -285,6 +288,8 @@ class Saver(object):
             self._thumbnail(thumb, library, name, tools)
             result = self._tag(library, name, tools, work, status, cancelled)
             result["kept"] = kept
+            result["in_library"] = (self._into_library(library, os.path.basename(result["file"]), status)
+                                    if self.rpc else None)
             return result
         finally:
             shutil.rmtree(work, ignore_errors=True)
@@ -508,18 +513,47 @@ class Saver(object):
             raise SaveError("tagging", "mvtag didn't see %s" % name)
         if (mine.get("result") or "ok") != "ok":
             raise SaveError("tagging", mine["result"])
-        if self.rpc:
-            self._scan(library)
         return {"file": mine["after"], "title": mine.get("title") or "", "artists": mine.get("artists") or [],
                 "status": mine["status"], "sure": mine["status"] in SURE, "note": mine.get("note") or ""}
 
-    def _scan(self, library):
-        """The clip into Kodi's library, also when mvtag kept its name (then it didn't scan)"""
+    def _into_library(self, library, name, status, limit=600):
+        """Kodi's library scan of the folder, followed until Kodi has the clip (mvtag only scans when it renamed
+        it). True when it's in, False when Kodi's scan ended without it, None when Kodi couldn't be asked."""
+        status("library")
+        ask = lambda method, params=None: _RpcKodi.ask(self.rpc, method, params)
+        busy = lambda: bool((ask("XBMC.GetInfoBooleans", {"booleans": ["Library.IsScanningVideo"]}) or {})
+                            .get("Library.IsScanningVideo"))
         try:
-            _RpcKodi.ask(self.rpc, "VideoLibrary.Scan",
-                         {"directory": library.rstrip("/\\") + os.sep, "showdialogs": False})
+            # Kodi's update command is a toggle: asked while Kodi still scans or cleans (mvtag's clean after a
+            # rename, say), it stops that instead of scanning, and the clip never gets in. So Kodi is let be first
+            waited = time.monotonic()
+            while busy() and not self._in_library(ask, name) and time.monotonic() - waited < limit:
+                time.sleep(1)
+            if not self._in_library(ask, name):
+                ask("VideoLibrary.Scan", {"directory": library.rstrip("/\\") + os.sep, "showdialogs": False})
+            started, seen = time.monotonic(), False
+            while True:
+                if self._in_library(ask, name):
+                    self.log("  in Kodi's library")
+                    return True
+                scanning = busy()
+                seen = seen or scanning
+                waited = time.monotonic() - started
+                if not scanning and (seen or waited > LIBRARY_START):
+                    self.log("  Kodi's library scan didn't take it: is the folder a music video source in Kodi?")
+                    return False
+                if waited > limit:
+                    return None
+                time.sleep(1)
         except Exception as e:
-            self.log("  Kodi's library scan: %s" % e)
+            self.log("  Kodi's library: %s" % e)
+            return None
+
+    @staticmethod
+    def _in_library(ask, name):
+        found = ask("VideoLibrary.GetMusicVideos", {"filter": {"field": "filename", "operator": "is", "value": name},
+                                                    "limits": {"start": 0, "end": 1}}) or {}
+        return bool(found.get("musicvideos")) or (found.get("limits") or {}).get("total", 0) > 0
 
 
 class _RpcKodi(object):
@@ -552,3 +586,9 @@ class _RpcKodi(object):
             time.sleep(1)
         while time.monotonic() - started < limit and self.scanning():
             time.sleep(2)
+
+    def wait_idle(self, limit=1800):
+        """See mvtag's Kodi.wait_idle: no scan is asked for while Kodi scans or cleans"""
+        started = time.monotonic()
+        while time.monotonic() - started < limit and self.scanning():
+            time.sleep(1)

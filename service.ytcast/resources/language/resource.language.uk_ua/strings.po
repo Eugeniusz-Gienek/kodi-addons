@@ -382,3 +382,43 @@ msgstr "mvget не зміг його прийняти: %s"
 msgctxt "#30172"
 msgid "Couldn't save the video: %s"
 msgstr "Не вдалося зберегти відео: %s"
+
+msgctxt "#30173"
+msgid "Adding it to Kodi's library"
+msgstr "Додавання до бібліотеки Kodi"
+
+msgctxt "#30174"
+msgid "Saved as %s, but Kodi didn't add it to its library. In Kodi, add the folder to Videos with its content set to music videos."
+msgstr "Збережено як %s, але Kodi не додав його до бібліотеки. Додайте цю теку в Kodi до Відео з типом вмісту «музичні кліпи»."
+
+msgctxt "#30175"
+msgid "Saving needs the yt-dlp add-on for YouTube Cast Receiver; Kodi offers to install it."
+msgstr "Для збереження потрібен додаток yt-dlp для YouTube Cast Receiver; Kodi пропонує його встановити."
+
+msgctxt "#30176"
+msgid "Already in the saving queue: %s"
+msgstr "Уже в черзі збереження: %s"
+
+msgctxt "#30177"
+msgid "Already saved as %s. Save it again?"
+msgstr "Уже збережено як %s. Зберегти ще раз?"
+
+msgctxt "#30178"
+msgid "%d waiting"
+msgstr "у черзі: %d"
+
+msgctxt "#30179"
+msgid "Saving now: %s"
+msgstr "Зараз зберігається: %s"
+
+msgctxt "#30180"
+msgid "Waiting to be saved: %s"
+msgstr "Чекає на збереження: %s"
+
+msgctxt "#30181"
+msgid "Stop saving %s?"
+msgstr "Зупинити збереження %s?"
+
+msgctxt "#30182"
+msgid "Take %s off the saving queue?"
+msgstr "Прибрати %s з черги збереження?"

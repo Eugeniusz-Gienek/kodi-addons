@@ -37,7 +37,14 @@ QUESTION_FOR = 60  # seconds the TV's question about a stopped cast stays withou
 FAILURE_BOX_WAIT = 3
 PROGRESS_AFTER = 4  # a cast that takes longer to start gets the progress bar; a second try gets it at once
 SAVE_STEPS = {"looking": 30154, "video": 30155, "audio": 30156, "convert": 30157, "repack": 30158,
-              "tagging": 30159, "sent": 30160}
+              "tagging": 30159, "library": 30173, "sent": 30160}
+# For remote apps (XBMC.GetInfoLabels of Window(Home).Property(...)), see the README:
+#   ytcast.save.queue   JSON {"jobs": [running first, then waiting], "done": [the last finished, newest first]}
+#   ytcast.save.answer  JSON {"ask", "answer", "id", "ahead"}: what became of a ytcast.save that had "ask"
+#   ytcast.saved        the playing cast's file name when it was saved before
+# and through JSONRPC.NotifyAll: ytcast.save {"confirmed", "again", "ask"}, ytcast.save_cancel {"id"},
+# ytcast.save_move {"id", "position"}
+SAVE_COMMANDS = ("ytcast.save", "ytcast.save_cancel", "ytcast.save_move")
 ENGINE_EVERY = 6 * 3600  # how often yt-dlp (when it plays the casts) gets to look for a newer self
 
 
@@ -102,8 +109,10 @@ class Monitor(xbmc.Monitor):
     def onNotification(self, sender, method, data):
         if method == "Application.OnVolumeChanged" and self.service.receiver:
             self.service.receiver.volume_changed()
-        elif method.endswith("ytcast.save"):  # JSONRPC.NotifyAll from the program entry, Kinopilot or anyone
-            self.service.inbox.put(("save", sender, data))
+        else:  # JSONRPC.NotifyAll from the program entry, Kinopilot or anyone: method is Other.<message>
+            command = next((c for c in SAVE_COMMANDS if method.endswith(c)), None)
+            if command:
+                self.service.inbox.put((command[len("ytcast."):], sender, data))
 
 
 class Service(object):
@@ -114,6 +123,10 @@ class Service(object):
         self.inbox = queue.Queue()
         self.saving = None  # saving casts into the library, made the first time
         self.save_bar = None
+        self.save_bar_last = ("", 0)
+        self.save_serial = 0
+        self.saved = Store(os.path.join(DATA, "saved.json"))  # video id -> {"file", "library", "at"}
+        self.saved_shown = None
         self.cast_shown = None
         self.monitor = Monitor(self)
         self.player = KodiPlayer(lambda: self.settings.choice, self.cannot_play, self.log,
@@ -187,6 +200,7 @@ class Service(object):
             self.saving.stop()  # a save being made is given up (its downloads tidied away)
         self.close_save_bar()
         self.show_cast(stopping=True)
+        xbmcgui.Window(10000).clearProperty("ytcast.save.queue")
         stopping = [threading.Thread(target=session.stop, name="ytcast-stop-%s" % theme, daemon=True)
                     for theme, session in self.sessions.items()]
         for thread in stopping:
@@ -358,8 +372,9 @@ class Service(object):
 
     def handle(self, event):
         kind, theme, data = event
-        if kind in ("save", "save_go", "saving"):
-            {"save": self.request_save, "save_go": self.start_saving, "saving": self.saving_news}[kind](data)
+        if kind in ("save", "save_go", "saving", "save_cancel", "save_move"):
+            {"save": self.request_save, "save_go": self.start_saving, "saving": self.saving_news,
+             "save_cancel": self.cancel_save, "save_move": self.move_save}[kind](data)
             return
         if kind == "looked_up":
             self.player.looked_up(data)
@@ -400,60 +415,154 @@ class Service(object):
         reads (XBMC.GetInfoLabels) to offer Save to library"""
         now = None if stopping else self.cast_now()
         shown = (now["video_id"], now["title"]) if now else None
+        home = xbmcgui.Window(10000)
         if shown != self.cast_shown:
             self.cast_shown = shown
-            home = xbmcgui.Window(10000)
             home.setProperty("ytcast.video_id", shown[0] if shown else "")
             home.setProperty("ytcast.title", shown[1] if shown else "")
+        saved = (self.saved_as(shown[0]) or "") if shown else ""
+        if saved != self.saved_shown:
+            self.saved_shown = saved
+            home.setProperty("ytcast.saved", saved)
 
-    def request_save(self, data):
-        """Save to library, asked through JSONRPC.NotifyAll's ytcast.save (data {"confirmed": true} when the one
-        asking has already made sure)"""
+    def saved_as(self, video_id):
+        """The file name a video was saved as before, if it still is there (or was saved by mvget, which can't be
+        looked at from here)"""
+        entry = self.saved.get(video_id)
+        if not isinstance(entry, dict) or not entry.get("file"):
+            return None
+        library = entry.get("library")
+        if library and not xbmcvfs.exists(os.path.join(library, entry["file"])):
+            return None
+        return entry["file"]
+
+    @staticmethod
+    def command_data(data):
         try:
             asked = json.loads(data) if isinstance(data, str) and data.strip() else (data or {})
         except ValueError:
             asked = {}
+        return asked if isinstance(asked, dict) else {}
+
+    def answer(self, asked, answer, **more):
+        """What became of a ytcast.save, for the remote that asked (it sent "ask", any word of its own)"""
+        if asked.get("ask"):
+            xbmcgui.Window(10000).setProperty("ytcast.save.answer", json.dumps(
+                dict(more, ask=str(asked["ask"]), answer=answer), separators=(",", ":")))
+
+    def request_save(self, data):
+        """Save to library, asked through JSONRPC.NotifyAll's ytcast.save. data: "confirmed" when the one asking
+        has already made sure, "again" when a video saved before is to be saved once more, "ask" to get an answer
+        in ytcast.save.answer"""
+        asked = self.command_data(data)
         now = self.cast_now()
         if not now:
             note(text(30151))
+            self.answer(asked, "nothing")
             return
-        confirmed = isinstance(asked, dict) and bool(asked.get("confirmed"))
-        self.log("saving %s asked%s" % (now["video_id"], " (confirmed)" if confirmed else ""))
-        threading.Thread(target=self.confirm_save, args=(now, confirmed), daemon=True).start()
+        waiting = self.saving.find(now["video_id"]) if self.saving else None
+        if waiting is not None:
+            note(text(30176) % now["title"])
+            self.answer(asked, "duplicate", id=waiting["id"])
+            return
+        self.save_serial += 1
+        now["serial"] = self.save_serial
+        self.log("saving %s asked%s" % (now["video_id"], " (confirmed)" if asked.get("confirmed") else ""))
+        threading.Thread(target=self.confirm_save, args=(now, asked), daemon=True).start()
 
-    def confirm_save(self, now, confirmed):
+    def confirm_save(self, now, asked):
         """On a thread of its own (dialogs wait): Kodi asks, and the library folder is chosen the first time"""
         s = self.settings
         if s.save_with != "mvget" and not has_addon(ENGINE):
+            self.answer(asked, "engine")
             self.offer_engine()
             return
-        if not confirmed and not xbmcgui.Dialog().yesno(ADDON.getAddonInfo("name"), text(30150) % now["title"]):
+        before = self.saved_as(now["video_id"])
+        if before and not asked.get("again"):
+            if not xbmcgui.Dialog().yesno(ADDON.getAddonInfo("name"), text(30177) % before):
+                self.answer(asked, "cancelled")
+                return
+        elif not asked.get("confirmed") and not xbmcgui.Dialog().yesno(ADDON.getAddonInfo("name"),
+                                                                       text(30150) % now["title"]):
+            self.answer(asked, "cancelled")
             return
         library = s.library
         if s.save_with != "mvget" and not library:
+            self.answer(asked, "folder")
             library = xbmcgui.Dialog().browse(0, text(30152), "files")
             if not library:
+                self.answer(asked, "cancelled")
                 return
             ADDON.setSetting("library", library)
-        self.inbox.put(("save_go", None, dict(now, library=library)))
+        self.inbox.put(("save_go", None, dict(now, library=library, asked=asked)))
 
     def start_saving(self, data):
         s = self.settings
-        job = {"video_id": data["video_id"], "title": data["title"], "how": s.save_with,
+        job = {"id": data["serial"], "video_id": data["video_id"], "title": data["title"], "how": s.save_with,
                "library": data.get("library") or s.library, "quality": s.save_quality, "hevc": s.save_hevc,
                "av1": s.av1, "mvget": s.mvget}
         if self.saving is None:
             self.saving = Saving(lambda kind, d: self.inbox.put((kind, None, d)), self.log, self.player.saver)
-        if self.saving.save(job):
+        same = self.saving.find(job["video_id"])
+        if same is not None:  # asked twice while the TV was asking
+            self.answer(data.get("asked") or {}, "duplicate", id=same["id"])
+            return
+        ahead = self.saving.save(job)
+        self.answer(data.get("asked") or {}, "queued", id=job["id"], ahead=ahead)
+        if ahead:
             note(text(30169) % data["title"])
         else:
             self.save_progress(text(30154) + ": " + job["title"], 0)
+        self.publish_queue()
+
+    def cancel_save(self, data):
+        """ytcast.save_cancel {"id"}: a waiting save off the queue, the running one given up"""
+        asked = self.command_data(data)
+        if self.saving is not None and asked.get("id") is not None:
+            self.saving.cancel_job(asked["id"])
+            self.publish_queue()
+
+    def move_save(self, data):
+        """ytcast.save_move {"id", "position"}: a waiting save to that place among the waiting ones (0: next)"""
+        asked = self.command_data(data)
+        if self.saving is not None and asked.get("id") is not None:
+            self.saving.move(asked["id"], asked.get("position") or 0)
+
+    def publish_queue(self):
+        """The saves, for remote apps and the program menu: ytcast.save.queue"""
+        snap = self.saving.snapshot() if self.saving else {"jobs": [], "done": []}
+
+        def shown(job):
+            result = job.get("result") or {}
+            fraction = job.get("fraction")
+            entry = {"id": job["id"], "video_id": job["video_id"], "title": job.get("title") or "",
+                     "state": job.get("state"), "where": job.get("how") or "box"}
+            if job.get("state") == "saving":
+                entry.update(step=job.get("step") or "looking",
+                             percent=-1 if fraction is None else int(fraction * 100))
+            if job.get("state") == "done":
+                entry.update(file=os.path.splitext(os.path.basename(result.get("file") or ""))[0],
+                             sure=bool(result.get("sure")), in_library=result.get("in_library"))
+            if job.get("state") == "failed":
+                entry["kind"] = job.get("kind") or "other"
+            for key in ("message", "at"):
+                if job.get(key):
+                    entry[key] = job[key]
+            return entry
+        xbmcgui.Window(10000).setProperty("ytcast.save.queue", json.dumps(
+            {"jobs": [shown(j) for j in snap["jobs"]], "done": [shown(j) for j in snap["done"]]},
+            separators=(",", ":")))
+        if self.save_bar is not None:  # its heading says how many wait
+            self.save_progress(*self.save_bar_last)
 
     def save_progress(self, message, percent):
+        self.save_bar_last = (message, percent)
+        waiting = len(self.saving.waiting) if self.saving else 0
+        heading = text(30153) + (" (%s)" % (text(30178) % waiting) if waiting else "")
         if self.save_bar is None:
             self.save_bar = xbmcgui.DialogProgressBG()
-            self.save_bar.create(text(30153), message)
-        self.save_bar.update(max(0, min(100, int(percent))), text(30153), message)
+            self.save_bar.create(heading, message)
+        self.save_bar.update(max(0, min(100, int(percent))), heading, message)
 
     def close_save_bar(self):
         if self.save_bar is not None:
@@ -467,29 +576,43 @@ class Service(object):
         job, state = data["job"], data["state"]
         if state == "progress":
             step = data.get("step") or ""
+            fraction = data.get("fraction")
             words = (text(30161) % step) if data.get("mvget") else text(SAVE_STEPS.get(step, 30154))
-            self.save_progress("%s: %s" % (words, job["title"]), (data.get("fraction") or 0) * 100)
-            return
-        self.close_save_bar()
-        if state == "done":
-            r = data["result"]
-            shown = os.path.splitext(os.path.basename(r.get("file") or ""))[0] or job["title"]
-            message = text(30162 if r.get("sure") else 30163) % shown
-            if r.get("kept"):
-                message += " " + text(30164) % r["kept"].upper()
-            note(message, seconds=10)
-        elif state == "failed":
-            self.saving_failed(data.get("kind"), data.get("error") or "")
+            self.save_progress("%s: %s" % (words, job["title"]), (fraction or 0) * 100)
+        elif state in ("done", "failed", "cancelled"):
+            if not (self.saving and self.saving.busy()):  # a waiting one taken off leaves the running one's bar
+                self.close_save_bar()
+            if state == "done":
+                r = data["result"]
+                shown = os.path.splitext(os.path.basename(r.get("file") or ""))[0] or job["title"]
+                if r.get("in_library") is False:
+                    message, warning = text(30174) % shown, True
+                else:
+                    message, warning = text(30162 if r.get("sure") else 30163) % shown, False
+                if r.get("kept"):
+                    message += " " + text(30164) % r["kept"].upper()
+                note(message, warning, seconds=12 if warning else 10)
+                job["message"] = message
+                if r.get("file"):
+                    self.saved.set(job["video_id"], {"file": os.path.basename(r["file"]), "at": int(time.time()),
+                                                     "library": "" if r.get("mvget") else job.get("library") or ""})
+                    self.saved_shown = None  # ytcast.saved again at the next look
+            elif state == "failed":
+                job["message"] = self.saving_failed(data.get("kind"), data.get("error") or "")
+        self.publish_queue()
 
     def saving_failed(self, kind, error):
+        """Says what went wrong on the TV (or offers the fix); returns the words, for remote apps"""
         if kind == "ffmpeg":
             if has_addon("repository.libreelec.tv"):
                 threading.Thread(target=self.offer_ffmpeg, daemon=True).start()
-            else:
-                note(text(30166), True)
-            return
+                return text(30165)
+            note(text(30166), True)
+            return text(30166)
         message = {"space": 30167, "folder": 30168, "python": 30170, "mvget": 30171}.get(kind, 30172)
-        note(text(message) % error if "%s" in text(message) else text(message), True, seconds=12)
+        words = text(message) % error if "%s" in text(message) else text(message)
+        note(words, True, seconds=12)
+        return words
 
     def offer_ffmpeg(self):
         if xbmcgui.Dialog().yesno(ADDON.getAddonInfo("name"), text(30165)):

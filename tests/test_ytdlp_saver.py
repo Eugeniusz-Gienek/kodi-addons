@@ -105,15 +105,41 @@ def fake_web_json(self, url, interval, data=None, cache_key=None, cache_if=None)
 
 
 class FakeKodi(object):
+    """Kodi's JSON-RPC: a library scan takes the clips in the folders scanned, unless takes is False (a folder
+    that isn't a music video source in Kodi). Like Kodi, its update command is a toggle: asked while a scan or
+    clean runs (busy), it stops that instead of scanning."""
+
     def __init__(self):
         self.calls = []
+        self.scanned = []
+        self.takes = True
+        self.scanning = []  # what Library.IsScanningVideo says next, one answer each time
+        self.busy = 0  # Kodi scans or cleans: how many more looks Library.IsScanningVideo says so
+        self.stopped = 0  # scans asked while busy, which stopped the running job instead
 
     def __call__(self, request):
         r = json.loads(request)
         self.calls.append(r["method"])
-        result = {"XBMC.GetInfoBooleans": {"Library.IsScanningVideo": False},
-                  "VideoLibrary.GetMusicVideos": {"musicvideos": []},
-                  "Textures.GetTextures": {"textures": []}}.get(r["method"], "OK")
+        params = r.get("params") or {}
+        if r["method"] == "XBMC.GetInfoBooleans":
+            if self.scanning:
+                answer = self.scanning.pop(0)
+            else:
+                answer = self.busy > 0
+                self.busy = max(0, self.busy - 1)
+            result = {"Library.IsScanningVideo": answer}
+        else:
+            result = {"Textures.GetTextures": {"textures": []}}.get(r["method"], "OK")
+        if r["method"] == "VideoLibrary.Scan":
+            if self.busy:
+                self.busy, self.stopped = 0, self.stopped + 1
+            else:
+                self.scanned.append(params.get("directory"))
+        if r["method"] == "VideoLibrary.GetMusicVideos":
+            name = (params.get("filter") or {}).get("value")
+            found = [{"musicvideoid": 1, "label": name} for folder in self.scanned
+                     if self.takes and name and os.path.exists(os.path.join(folder, name))]
+            result = {"musicvideos": found, "limits": {"start": 0, "end": len(found), "total": len(found)}}
         return json.dumps({"jsonrpc": "2.0", "id": r["id"], "result": result})
 
 
@@ -172,13 +198,40 @@ class SaverTest(unittest.TestCase):
                             for u in fake_web_json.asked))  # MusicBrainz asked by the video's address first
         probe = saver.ffprobe("ffprobe", os.path.join(self.library, "TARJA - Dark Christmas.mkv"))
         self.assertEqual([s["codec_name"] for s in probe["streams"]], ["h264", "opus"])
-        self.assertIn("VideoLibrary.Scan", self.kodi.calls)
-        for step in ("looking", "video", "audio", "repack", "tagging"):
+        self.assertIn(self.library + os.sep, self.kodi.scanned)
+        self.assertIs(result["in_library"], True)
+        for step in ("looking", "video", "audio", "repack", "tagging", "library"):
             self.assertIn(step, [s for s, _ in self.steps])
         url, options = FakeYoutubeDL.asked
         self.assertEqual(url, "https://www.youtube.com/watch?v=dlrQFzLneY4")
         self.assertEqual(options["format_sort"], ["hdr:sdr", "res:2160", "fps", "vcodec:vp9", "br"])
         self.assertIn("ba[format_id!*=drc]", options["format"])
+
+    def test_save_not_taken_by_kodi(self):
+        """Saved, but Kodi's scan doesn't take it (the folder isn't a music video source there): said so"""
+        self.kodi.takes = False
+        self.kodi.scanning = [False, True, True, False]
+        result = self.make().save("dlrQFzLneY4", self.library, status=self.status)
+        self.assertEqual(result["file"], "TARJA - Dark Christmas.mkv")
+        self.assertIs(result["in_library"], False)
+        self.assertTrue(os.path.exists(os.path.join(self.library, "TARJA - Dark Christmas.mkv")))
+
+    def test_save_while_kodi_is_busy(self):
+        """Kodi still scans or cleans when the clip is ready (mvtag's clean after a rename): a scan asked now
+        would stop that instead of scanning, so the saver waits until Kodi is done, then asks"""
+        def status(step, fraction=None):
+            self.steps.append((step, fraction))
+            if step == "library":
+                self.kodi.busy = 3
+        result = self.make().save("dlrQFzLneY4", self.library, status=status)
+        self.assertIs(result["in_library"], True)
+        self.assertEqual(self.kodi.stopped, 0)
+
+    def test_save_without_kodi(self):
+        """No Kodi to ask (rpc None): saved, and nobody can tell about the library"""
+        result = self.make(rpc=None).save("dlrQFzLneY4", self.library, status=self.status)
+        self.assertIsNone(result["in_library"])
+        self.assertNotIn("library", [s for s, _ in self.steps])
 
     def test_save_label_title(self):
         """YouTube's title as earMUSIC writes it, and MusicBrainz doesn't know the video's address: found by

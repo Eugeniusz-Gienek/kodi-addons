@@ -382,3 +382,43 @@ msgstr "mvget konnte es nicht annehmen: %s"
 msgctxt "#30172"
 msgid "Couldn't save the video: %s"
 msgstr "Das Video konnte nicht gespeichert werden: %s"
+
+msgctxt "#30173"
+msgid "Adding it to Kodi's library"
+msgstr "Wird in Kodis Bibliothek aufgenommen"
+
+msgctxt "#30174"
+msgid "Saved as %s, but Kodi didn't add it to its library. In Kodi, add the folder to Videos with its content set to music videos."
+msgstr "Als %s gespeichert, aber Kodi hat es nicht in seine Bibliothek aufgenommen. Füge den Ordner in Kodi unter Videos hinzu, mit Musikvideos als Inhalt."
+
+msgctxt "#30175"
+msgid "Saving needs the yt-dlp add-on for YouTube Cast Receiver; Kodi offers to install it."
+msgstr "Zum Speichern wird das Add-on yt-dlp für YouTube Cast Receiver gebraucht; Kodi bietet an, es zu installieren."
+
+msgctxt "#30176"
+msgid "Already in the saving queue: %s"
+msgstr "Schon in der Speicher-Warteschlange: %s"
+
+msgctxt "#30177"
+msgid "Already saved as %s. Save it again?"
+msgstr "Schon als %s gespeichert. Noch einmal speichern?"
+
+msgctxt "#30178"
+msgid "%d waiting"
+msgstr "%d wartend"
+
+msgctxt "#30179"
+msgid "Saving now: %s"
+msgstr "Wird gerade gespeichert: %s"
+
+msgctxt "#30180"
+msgid "Waiting to be saved: %s"
+msgstr "Wartet aufs Speichern: %s"
+
+msgctxt "#30181"
+msgid "Stop saving %s?"
+msgstr "Speichern von %s abbrechen?"
+
+msgctxt "#30182"
+msgid "Take %s off the saving queue?"
+msgstr "%s aus der Speicher-Warteschlange nehmen?"

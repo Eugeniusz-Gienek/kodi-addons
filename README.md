@@ -100,7 +100,8 @@ it first once it's there.
 While a cast plays, it can be saved into your music video library: from *YouTube Cast Receiver* under *Programs*
 (its small menu has *Save "…" to the library* while a cast plays, and the settings), or from a remote app. Kodi asks
 first, and the first time also for the library folder. A small progress bar shows how far it is, and the TV says
-where it went.
+where it went. Saves wait their turn in a queue: the menu under *Programs* lists them, and one picked there can be
+stopped or taken off. The same video isn't queued twice, and one saved before is only saved again when you say so.
 
 **On this box** (the default; it needs the yt-dlp add-on above, and ffmpeg: on LibreELEC its *ffmpeg tools*, which
 the receiver offers to install):
@@ -116,7 +117,9 @@ the receiver offers to install):
   details (YouTube Music's artist and track where there are some); the result is named and filed like the rest of the
   collection (`ARTIST - Title.mkv`, the collection's spellings of artists, guests as "feat."), with a Kodi `.nfo`,
   YouTube's thumbnail (or a frame, when it's plain) and the cover from the Cover Art Archive
-- Kodi is told straight away: the library is scanned, and cached pictures that changed are dropped
+- it goes into Kodi's library straight away (the progress bar waits until Kodi has it), and cached pictures that
+  changed are dropped. When Kodi's scan doesn't take it, the TV says so: the folder then isn't in Kodi's videos
+  with its content set to music videos
 - the downloads go to a hidden folder in the library folder (the same disk, so nothing is copied twice and the box's
   own disk isn't filled), and are gone afterwards, also when saving fails or is stopped
 
@@ -126,19 +129,43 @@ comments; your own mvtag config (and `files.d/`) can go there as they are. Acous
 doesn't have, so there the lookups are MusicBrainz's. The first save reads every clip of the folder once (mvtag
 compares the new one with the collection); after that only what changed.
 
+mvtag also runs on its own (`python3 …/lib/ytcast_ytdlp/mvtag.py --help`), on the box or on a computer with the
+folder over sshfs. It then tells Kodi what it changed through Kodi's port 9090 on the folder's machine (on by
+default for programs on the box itself; from elsewhere, Kodi's *Allow remote control from applications on other
+systems*), or with a `kodi.conf`, as the top of the script describes.
+
 **With mvget**: *Save with: An mvget server* hands the link to an mvget server instead (its address, user and
 password in the settings): a small service that does the same on a stronger machine (converting with NVENC there),
 with mvtag. The receiver uses its API (`POST /api/add`, then `GET /api/jobs`, Basic auth and an `X-Mvget: 1`
 header), and the TV shows its steps.
 
-**For remote apps:** the playing cast is in `Window(Home).Property(ytcast.video_id)` and
-`Window(Home).Property(ytcast.title)` (empty when no cast plays), which `XBMC.GetInfoLabels` reads. Saving is asked
-with `JSONRPC.NotifyAll` and the message `ytcast.save`; with the data `{"confirmed": true}` the TV doesn't ask again:
+**For remote apps:** the saves wait in a queue, one at a time, and can be followed, reordered and taken back. The
+playing cast is in `Window(Home).Property(ytcast.video_id)` and `Window(Home).Property(ytcast.title)` (empty when no
+cast plays); `Window(Home).Property(ytcast.saved)` has its file name when it was saved before (and is still there).
+`XBMC.GetInfoLabels` reads them. Commands go through `JSONRPC.NotifyAll`:
+
+| Message | Data | What it does |
+|---|---|---|
+| `ytcast.save` | `{"confirmed": true, "again": true, "ask": "…"}` | saves the playing cast; `confirmed`: the TV doesn't ask again, `again`: nor about one saved before; `ask`: any word of yours, to find the answer |
+| `ytcast.save_cancel` | `{"id": 3}` | takes a waiting save off the queue, or stops the running one |
+| `ytcast.save_move` | `{"id": 3, "position": 0}` | puts a waiting save at that place among the waiting ones (0: next) |
 
 ```json
 {"jsonrpc": "2.0", "id": 1, "method": "JSONRPC.NotifyAll",
- "params": {"sender": "kinopilot", "message": "ytcast.save", "data": {"confirmed": true}}}
+ "params": {"sender": "kinopilot", "message": "ytcast.save", "data": {"confirmed": true, "ask": "k7"}}}
 ```
+
+`Window(Home).Property(ytcast.save.answer)` then says what became of it, as JSON: `{"ask": "k7", "answer": "queued",
+"id": 3, "ahead": 1}`. The answer is `queued`, `duplicate` (that video is in the queue already, `id` is its save),
+`nothing` (no cast plays), `cancelled` (no on the TV), `folder` (the TV asks for the library folder first) or `engine`
+(the yt-dlp add-on is missing; Kodi offers it).
+
+`Window(Home).Property(ytcast.save.queue)` has the queue as JSON: `{"jobs": [...], "done": [...]}`, the running save
+first and then the waiting ones, and the last ten finished, newest first. Each has `id`, `video_id`, `title`, `state`
+(`saving`, `waiting`, `done`, `failed`, `cancelled`) and `where` (`box` or `mvget`); a running one `step` (`looking`,
+`video`, `audio`, `convert`, `repack`, `tagging`, `library`; with mvget, mvget's own words) and `percent` (-1 when
+that can't be told); a saved one `file`, `sure` (mvtag found it in MusicBrainz or AcoustID) and `in_library` (`false`
+when Kodi's scan didn't take it); a failed one `kind`; finished ones the TV's `message` and `at` (Unix time).
 
 ## Installing the repository
 
