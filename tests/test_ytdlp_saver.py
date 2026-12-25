@@ -287,6 +287,36 @@ class SaverTest(unittest.TestCase):
         self.assertIn("<artist>TARJA</artist>", nfo)
         self.assertIn("<year>2023</year>", nfo)
 
+    def test_every_clip_gets_an_nfo(self):
+        """mvtag can't tell the artist, or breaks halfway: Kodi can still take the clip"""
+        pick, saver.pick_name = saver.pick_name, lambda info: ("NOAPOLOGY - (feat. Kim) (AC-DC Cover)", {})
+        try:
+            result = self.make().save("dlrQFzLneY4", self.library, status=self.status)
+        finally:
+            saver.pick_name = pick
+        self.assertEqual((result["status"], result["sure"]), ("unknown", False))
+        self.assertIs(result["in_library"], True)
+
+        def broken(*args):
+            raise OSError("disk full")
+        apply, mvtag.apply_clip = mvtag.apply_clip, broken
+        try:
+            with self.assertRaises(saver.SaveError) as e:
+                self.make().save("dlrQFzLneY4", self.library, status=self.status)
+        finally:
+            mvtag.apply_clip = apply
+        self.assertIn("disk full", str(e.exception))
+        names = os.listdir(self.library)
+        self.assertEqual([n for n in names if n.endswith(".mkv") and n[:-4] + ".nfo" not in names], [])
+
+    def test_cancelled_while_tagging(self):
+        """The clip isn't left behind half done"""
+        before = sorted(os.listdir(self.library))
+        with self.assertRaises(saver.Cancelled):
+            self.make().save("dlrQFzLneY4", self.library, status=self.status,
+                             cancelled=lambda: bool(self.steps) and self.steps[-1][0] == "tagging")
+        self.assertEqual(sorted(os.listdir(self.library)), before)
+
     def test_kodi_saw_it_without_its_nfo(self):
         """Kodi scans the folder while the clip has no .nfo yet: it rejects the clip, remembers the folder, and
         would skip it from then on. The saver makes it look again."""
@@ -351,6 +381,10 @@ class SaverTest(unittest.TestCase):
         for title, channel, name in (
                 ("AC/DC - Back in Black (cover by Sershen&Zaritskaya)", "NOAPOLOGY",
                  "NOAPOLOGY - Back in Black (AC-DC Cover)"),
+                ("AC/DC - Highway To Hell cover by Sershen&Zaritskaya (feat. Kim, Ross and Shturmak)", "NOAPOLOGY",
+                 "NOAPOLOGY - Highway To Hell (feat. Kim, Ross, Shturmak) (AC-DC Cover)"),
+                ("AC/DC - Highway To Hell cover by Sershen&Zaritskaya", "NOAPOLOGY",
+                 "NOAPOLOGY - Highway To Hell (AC-DC Cover)"),
                 ("KISS - Lovin' You (cover by A & B feat. Halocene)", "Halocene",
                  "A & B - Lovin' You (feat. Halocene) (KISS Cover)"),
                 ("Nightwish - Nemo (Metal Cover by Dianne)", "Napalm Records", "Dianne - Nemo (Nightwish Cover)"),

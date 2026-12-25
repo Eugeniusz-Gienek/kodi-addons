@@ -66,7 +66,7 @@ import xml.etree.ElementTree as ET
 from datetime import datetime
 from pathlib import Path
 
-VERSION = "1.9"
+VERSION = "1.10"
 MB_API = "https://musicbrainz.org/ws/2/"
 ACOUSTID_API = "https://api.acoustid.org/v2/lookup"
 CAA_URL = "https://coverartarchive.org/release-group/{}/front-500"
@@ -463,7 +463,13 @@ def split_quoted(s):
     return m.group("artist").strip(), title
 
 
-COVER_BY_RE = re.compile(r"[(\[|]?\s*\b(?:(?:[\w-]+\s+){0,3}cover(?:ed)?(?:\s+(?:version|song))?|performed)\s+by\s+"
+# "(symphonic metal cover by X)": whatever stands in front of "cover" in its brackets describes the cover. Without
+# brackets those words can be the song's own ("Highway To Hell cover by X"), so only the usual ones count
+COVER_BY_RE = re.compile(r"(?:[(\[|]\s*(?:[\w-]+\s+){0,3}|\b(?:(?:an?|the|my|our|new|full|live|band|studio|official|"
+                         r"acoustic|unplugged|instrumental|orchestral|symphonic|epic|heavy|hard|power|death|black|folk|"
+                         r"metal|metalcore|rock|punk|pop|jazz|goth(?:ic)?|industrial|electro|synthwave|a\s?cappella|"
+                         r"piano|guitar|bass|drum|cello|violin|harp|vocal|female|male|duet)\s+)*)"
+                         r"\b(?:cover(?:ed)?(?:\s+(?:version|song))?|performed)\s+by\s+"
                          r"(?P<who>[^()\[\]|]+)[)\]]?", re.I)
 
 
@@ -477,8 +483,8 @@ def split_cover(artist, title):
     who = re.sub(r"(?<!\w)@(?=\w)", "", DASH_RE.split(m.group("who").strip())[0]).strip(" -,.")
     song = (title[:m.start()].rstrip(" -\u2013\u2014|([") + " " + title[m.end():].strip()).strip()
     main = FEAT_SPLIT.split(who, maxsplit=1)[0]
-    if not who or not song or (artist and sim(main, artist) >= 0.8):
-        return None
+    if not who or not strip_parens(song).strip(" -\u2013\u2014|") or (artist and sim(main, artist) >= 0.8):
+        return None                                 # (just "(feat. somebody)" left isn't a song)
     return who, song, (artist or "").strip()
 
 

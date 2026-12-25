@@ -28,6 +28,11 @@ NAMES = [
      ("Ayreon", "The Day That The World Breaks Down (Official Video)")),
     # a cover that names its performer: that's the artist, not the original's
     ("KISS - I Was Made For Lovin' You (cover by @A & B feat. @C)", ("A & B feat. C", "I Was Made For Lovin' You (KISS Cover)")),
+    # Without brackets: the song's own words stay the song's
+    ("AC/DC - Highway To Hell cover by A&B (feat. C, D and E)", ("A&B", "Highway To Hell (feat. C, D and E) (AC/DC Cover)")),
+    ("AC/DC - Thunderstruck cover by A feat. B", ("A feat. B", "Thunderstruck (AC/DC Cover)")),
+    ("Nightwish - Nemo symphonic metal cover by A", ("A", "Nemo (Nightwish Cover)")),
+    ("Nightwish - Nemo (one woman choir cover by A)", ("A", "Nemo (Nightwish Cover)")),
     ("Nightwish - Nemo (Metal Cover by Dianne)", ("Dianne", "Nemo (Nightwish Cover)")),
     ("Within Temptation - Ice Queen (performed by Within Temptation)",
      ("Within Temptation", "Ice Queen (performed by Within Temptation)")),

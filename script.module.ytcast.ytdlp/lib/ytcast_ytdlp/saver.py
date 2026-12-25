@@ -566,9 +566,29 @@ class Saver(object):
 
     def _tag(self, library, name, tools, work, status, cancelled, tags=None):
         """mvtag names, tags and files the clip. When it couldn't look it up (MusicBrainz or the network failed
-        it), once more in a while; if that fails too, the clip gets a plain .nfo with what YouTube said, so Kodi
-        takes it all the same (a later mvtag run does it properly)."""
+        it), once more in a while. A clip mvtag leaves without an .nfo, for whatever reason, gets a plain one with
+        what YouTube said, so Kodi takes it all the same (a later mvtag run does it properly). Cancelled here, the
+        clip goes again."""
         status("tagging")
+        try:
+            mine = self._look_up(library, name, tools, work, cancelled)
+        except Cancelled:
+            for ours in (name, os.path.splitext(name)[0] + "-thumb.jpg"):
+                try:
+                    os.remove(os.path.join(library, ours))
+                except OSError:
+                    pass
+            raise
+        except Exception:
+            if os.path.exists(os.path.join(library, name)):
+                self._plain_nfo(library, name, tags or {})
+            raise
+        self._plain_nfo(library, mine["after"], tags or {})
+        return {"file": mine["after"], "title": mine.get("title") or "", "artists": mine.get("artists") or [],
+                "status": mine["status"], "sure": mine["status"] in SURE, "note": mine.get("note") or "",
+                "tagged": mine["status"] not in ("error", "skip")}
+
+    def _look_up(self, library, name, tools, work, cancelled):
         mine = self._run_mvtag(library, name, tools, work, cancelled)
         if mine["status"] == "error":
             self.log("  mvtag couldn't look it up (%s), once more in %d s" % (mine.get("note") or "?", MVTAG_RETRY))
@@ -578,11 +598,7 @@ class Saver(object):
                     raise Cancelled()
                 time.sleep(0.2)
             mine = self._run_mvtag(library, name, tools, work, cancelled)
-        if mine["status"] in ("error", "skip"):
-            self._plain_nfo(library, mine["after"], tags or {})
-        return {"file": mine["after"], "title": mine.get("title") or "", "artists": mine.get("artists") or [],
-                "status": mine["status"], "sure": mine["status"] in SURE, "note": mine.get("note") or "",
-                "tagged": mine["status"] not in ("error", "skip")}
+        return mine
 
     def _run_mvtag(self, library, name, tools, work, cancelled):
         mvtag = self._mvtag(tools)
@@ -629,8 +645,8 @@ class Saver(object):
         return mine
 
     def _plain_nfo(self, library, name, tags):
-        """A .nfo with what YouTube said (artist, title, year), when mvtag couldn't make one: Kodi needs one to
-        take the clip, and mvtag replaces it when it gets to the clip again"""
+        """A .nfo with what YouTube said (artist, title, year), when mvtag made none: Kodi needs one to take the
+        clip, and mvtag replaces it when it gets to the clip again"""
         nfo = os.path.join(library, os.path.splitext(name)[0] + ".nfo")
         if os.path.exists(nfo):
             return
