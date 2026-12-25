@@ -26,6 +26,11 @@ NAMES = [
     ("Epica 'Cry for the Moon' - Our Second Single from the Album", ("Epica", "Cry for the Moon")),
     ('Ayreon - "The Day That The World Breaks Down" (Official Video)',
      ("Ayreon", "The Day That The World Breaks Down (Official Video)")),
+    # a cover that names its performer: that's the artist, not the original's
+    ("KISS - I Was Made For Lovin' You (cover by @A & B feat. @C)", ("A & B feat. C", "I Was Made For Lovin' You (KISS Cover)")),
+    ("Nightwish - Nemo (Metal Cover by Dianne)", ("Dianne", "Nemo (Nightwish Cover)")),
+    ("Within Temptation - Ice Queen (performed by Within Temptation)",
+     ("Within Temptation", "Ice Queen (performed by Within Temptation)")),
     # quotes that aren't a title: as before
     ("Johnny 'Guitar' Watson - Song", ("Johnny 'Guitar' Watson", "Song")),
     ("Guns N' Roses - Patience", ("Guns N' Roses", "Patience")),
@@ -142,6 +147,13 @@ class KodiSyncTest(unittest.TestCase):
 
         def wait_scan(self, limit=1800):
             pass
+
+    def setUp(self):
+        self.saved = (mvtag.LOGFILE, mvtag.QUIET)
+        mvtag.LOGFILE, mvtag.QUIET = None, True  # no log file of an earlier run
+
+    def tearDown(self):
+        mvtag.LOGFILE, mvtag.QUIET = self.saved
 
     def test_waits_for_kodi_before_scanning(self):
         """Kodi's update command is a toggle: while Kodi scans or cleans, mvtag waits before asking for one"""

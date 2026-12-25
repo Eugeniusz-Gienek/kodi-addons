@@ -587,6 +587,8 @@ class Service(object):
                 shown = os.path.splitext(os.path.basename(r.get("file") or ""))[0] or job["title"]
                 if r.get("in_library") is False:
                     message, warning = text(30174) % shown, True
+                elif r.get("tagged") is False:
+                    message, warning = text(30183) % shown, True
                 else:
                     message, warning = text(30162 if r.get("sure") else 30163) % shown, False
                 if r.get("kept"):

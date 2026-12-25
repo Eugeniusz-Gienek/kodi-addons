@@ -66,7 +66,7 @@ import xml.etree.ElementTree as ET
 from datetime import datetime
 from pathlib import Path
 
-VERSION = "1.8"
+VERSION = "1.9"
 MB_API = "https://musicbrainz.org/ws/2/"
 ACOUSTID_API = "https://api.acoustid.org/v2/lookup"
 CAA_URL = "https://coverartarchive.org/release-group/{}/front-500"
@@ -463,7 +463,38 @@ def split_quoted(s):
     return m.group("artist").strip(), title
 
 
+COVER_BY_RE = re.compile(r"[(\[|]?\s*\b(?:(?:[\w-]+\s+){0,3}cover(?:ed)?(?:\s+(?:version|song))?|performed)\s+by\s+"
+                         r"(?P<who>[^()\[\]|]+)[)\]]?", re.I)
+
+
+def split_cover(artist, title):
+    """(performer with guests, 'Title', original artist or '') for a title that says who covers it:
+    'KISS', "I Was Made For Lovin' You (cover by @A & B feat. @C)" -> ("A & B feat. C", "I Was ...", "KISS").
+    None when it doesn't, or when the performer it names is the artist in front anyway."""
+    m = COVER_BY_RE.search(title or "")
+    if not m:
+        return None
+    who = re.sub(r"(?<!\w)@(?=\w)", "", DASH_RE.split(m.group("who").strip())[0]).strip(" -,.")
+    song = (title[:m.start()].rstrip(" -\u2013\u2014|([") + " " + title[m.end():].strip()).strip()
+    main = FEAT_SPLIT.split(who, maxsplit=1)[0]
+    if not who or not song or (artist and sim(main, artist) >= 0.8):
+        return None
+    return who, song, (artist or "").strip()
+
+
+def cover_title(song, original):
+    return f"{song} ({original} Cover)" if original else f"{song} (Cover)"
+
+
 def parse_stem(stem):
+    """(artist or None, title) from a file name or a video's title. In 'ORIGINAL - Title (cover by PERFORMER)'
+    the artist is the performer, and the original goes into the title: 'Title (ORIGINAL Cover)'"""
+    artist, title = _parse_stem(stem)
+    cover = split_cover(artist, title)
+    return (cover[0], cover_title(cover[1], cover[2])) if cover else (artist, title)
+
+
+def _parse_stem(stem):
     s = strip_symbols(YTID_RE.sub("", stem))
     if " " not in s and "_" in s:
         s = s.replace("_", " ")
@@ -2536,10 +2567,22 @@ def touched(ops):
     return imgs, nfos, vids
 
 
+def nudge(video):
+    """Kodi remembers a folder by its videos' names, sizes and dates, and skips it while those stay the same. An
+    .nfo doesn't count: a clip it once saw without one is never looked at again. One second on its date (Kodi
+    looks at whole seconds) makes Kodi read the folder anew."""
+    try:
+        st = os.stat(video)
+        os.utime(video, (st.st_atime, int(st.st_mtime) + 1))
+    except OSError as e:
+        log(f"  can't change the date of {Path(video).name}: {e}")
+
+
 def kodi_sync(kodi, root, ops):
     """Make Kodi show the changes right away instead of 'one day':
-    drop its cached copies of replaced pictures, add renamed/new clips,
-    re-read changed .nfo files of clips that kept their name, forget old files."""
+    drop its cached copies of replaced pictures, add renamed/new clips (also ones
+    that only now got their .nfo), re-read changed .nfo files of clips that kept
+    their name, forget old files."""
     imgs, nfos, vids = touched(ops)
     if not (imgs or nfos or vids):
         return
@@ -2568,18 +2611,28 @@ def kodi_sync(kodi, root, ops):
         nfo_stems = {n[:-4] for n in nfos}
         kodi_root = None
         refresh = []
+        known = set()
         for mv in before:
             f = (mv.get("file") or "").replace("\\", "/")
             for stem in nfo_stems | {v.rsplit(".", 1)[0] for v in vids}:
                 ext = f[f.rfind("."):] if "." in f else ""
                 if f.endswith("/" + stem + ext):
+                    known.add(stem)
                     kodi_root = kodi_root or f[:len(f) - len(stem + ext)]
                     if stem in nfo_stems and (root / (stem + ext)).exists():
                         refresh.append(mv["musicvideoid"])
                     break
         scanned = False
-        if vids:
+        new = {}                                # clips with an .nfo from this run that Kodi doesn't have
+        if getattr(kodi, "adds_new", True):
+            for stem in sorted(nfo_stems - known):
+                video = next((root / (stem + e) for e in sorted(VIDEO_EXTS) if (root / (stem + e)).exists()), None)
+                if video:
+                    new[stem] = video
+        if vids or new:
             kodi.wait_idle()  # a scan asked while Kodi scans or cleans would stop that instead
+            for video in new.values():
+                nudge(video)
             kodi.call("VideoLibrary.Scan", {"directory": kodi_root or "", "showdialogs": False})
             kodi.wait_scan()
             scanned = True
@@ -2587,8 +2640,17 @@ def kodi_sync(kodi, root, ops):
             kodi.call("VideoLibrary.RefreshMusicVideo", {"musicvideoid": mid})
         if vids:
             kodi.call("VideoLibrary.Clean", {"showdialogs": False})
+        missing = []
+        if new:
+            files = [(mv.get("file") or "").replace("\\", "/") for mv in
+                     (kodi.call("VideoLibrary.GetMusicVideos", {"properties": ["file"]}) or {}).get("musicvideos") or []]
+            missing = [v.name for stem, v in new.items()
+                       if not any(f.endswith("/" + stem + v.suffix) for f in files)]
+            for name in missing:
+                log(f"Kodi: {name} didn't get into the library")
         log(f"Kodi: {dropped} cached picture(s) dropped, "
             + ("library scanned, " if scanned else "")
+            + (f"{len(new) - len(missing)} clip(s) added, " if new else "")
             + f"{len(refresh)} clip(s) re-read"
             + (", old entries being cleaned up" if vids else ""))
     except KodiError as e:

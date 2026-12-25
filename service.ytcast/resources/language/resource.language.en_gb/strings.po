@@ -422,3 +422,7 @@ msgstr ""
 msgctxt "#30182"
 msgid "Take %s off the saving queue?"
 msgstr ""
+
+msgctxt "#30183"
+msgid "Saved as %s, but mvtag couldn't look it up (MusicBrainz didn't answer), so it has only what YouTube says. Run mvtag on it later."
+msgstr ""

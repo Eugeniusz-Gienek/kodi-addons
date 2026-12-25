@@ -40,6 +40,7 @@ COLOR_TAGS = [
 ]
 SURE = {"musicbrainz", "acoustid", "override"}  # mvtag found it, or you told it
 LIBRARY_START = 15  # seconds a library scan gets to start before "it didn't take it" (a short one may be over)
+MVTAG_RETRY = 20  # seconds before mvtag looks a video up once more, when MusicBrainz or the network failed it
 
 
 class SaveError(Exception):
@@ -184,6 +185,67 @@ def clean_channel(channel):
     return cleaned.strip(" -") or channel
 
 
+# a channel that puts up other people's videos: its name isn't the performer's
+LABEL_RE = re.compile(r"\b(records?|recordings?|musi[ck]|media|entertainment|productions?|label|vevo|tv|radio|magazine|"
+                      r"festival|topic)\b|music$", re.I)
+# "(Metal Cover)": what else may stand by the word when it doesn't name the original artist
+COVER_WORDS = set("""a an the cover covers version song music video official full band live studio session acoustic
+unplugged piano guitar bass drum drums violin cello harp vocal vocals female male metal rock punk pop folk power
+gothic symphonic orchestral epic heavy melodic death black doom industrial electronic synthwave medieval celtic
+christmas new hd 4k lyric lyrics audio""".split())
+
+
+def _same(a, b):
+    from . import mvtag
+    fa, fb = mvtag.fold(a), mvtag.fold(b)
+    return bool(fa and fb) and (fa == fb or (min(len(fa), len(fb)) >= 4 and (fa in fb or fb in fa)) or
+                                mvtag.sim(a, b) >= 0.8)
+
+
+def find_cover(info):
+    """(performer, song, original artist or "", guests) when the title says the video is a cover and by whom, or
+    that it's a cover while the channel is somebody other than the artist in front. Else None.
+
+    YouTube's own music details name the original then, and so would MusicBrainz. The performer is the channel (a
+    band's channel has the name it goes by today, the title may have an old one), unless the channel is a label's,
+    a guest's or the original artist's: then it's the one the title names."""
+    from . import mvtag
+    title = (info.get("title") or "").strip()
+    raw_channel = info.get("channel") or info.get("uploader") or ""
+    channel = clean_channel(raw_channel)
+    label = not channel or bool(LABEL_RE.search(raw_channel))
+    artist, rest = mvtag._parse_stem(title)
+    named = mvtag.split_cover(artist, rest)
+    if named:
+        who, song, original = named
+        parts = mvtag.FEAT_SPLIT.split(who, maxsplit=1)
+        performer = parts[0].strip()
+        guests = [g for g in map(mvtag.clean_person, mvtag.split_people(parts[1])) if g] if len(parts) > 1 else []
+        everyone = [performer] + mvtag.split_people(performer) + guests
+        if not label and not _same(channel, original) and not any(_same(channel, n) for n in everyone):
+            performer = channel
+        return performer, song, original, guests
+    if not artist or label or _same(channel, artist):
+        return None
+    for group in re.findall(r"[(\[]([^()\[\]]*)[)\]]", rest) + mvtag.DASH_RE.split(rest)[1:]:
+        words = [w.casefold() for w in re.findall(r"[\w']+", group)]
+        if "cover" in words and all(w in COVER_WORDS for w in words):  # "(Metal Cover)": nobody named
+            song = rest.replace(group, "").replace("()", "").replace("[]", "").strip(" -\u2013\u2014")
+            return channel, song, artist, []
+    return None
+
+
+def may_be_cover(info, artists):
+    """The title doesn't say cover, but the description does, and the channel isn't one of the artists found (nor a
+    label's): worth a look"""
+    raw = info.get("channel") or info.get("uploader") or ""
+    channel = clean_channel(raw)
+    if not channel or LABEL_RE.search(raw) or any(_same(channel, a) for a in artists):
+        return False
+    text = "%s\n%s" % (info.get("title") or "", (info.get("description") or "")[:1500])
+    return bool(re.search(r"\b(cover(ed|s)?|originally (performed |recorded )?by|original (song|artist|by))\b", text, re.I))
+
+
 def pick_name(info, fallback="video"):
     """('ARTIST - Title' to start with, MKV tags) from YouTube's details, as mvget; mvtag polishes both"""
     title = (info.get("title") or "").strip()
@@ -191,7 +253,16 @@ def pick_name(info, fallback="video"):
     artist = artists[0] if artists else ""
     track = (info.get("track") or "").strip()
     channel = clean_channel(info.get("channel") or info.get("uploader") or "")
-    if artist and track:
+    cover = find_cover(info)
+    if cover:
+        from . import mvtag
+        t_artist, song, original, guests = cover
+        t_title = _clean_track(song)
+        if guests and "feat." not in t_title:
+            t_title += " (feat. %s)" % mvtag.join_names(guests)
+        t_title = mvtag.cover_title(t_title, original)
+        base = "%s - %s" % (t_artist, t_title)
+    elif artist and track:
         base, t_artist, t_title = "%s - %s" % (artist, track), artist, track
         extra = DASH_RE.split(title, 1)[-1] if DASH_RE.search(title) else title
         for group in re.findall(r"[(\[][^)\]]*[)\]]", extra):  # keeps "(Metal Version)" and such
@@ -201,9 +272,11 @@ def pick_name(info, fallback="video"):
     elif title and _parse_title(title)[0]:
         # mvtag's reading of it: "ARTIST - Title", also "ARTIST 'Title' - Official Video" as labels name them
         t_artist, t_title = _parse_title(title)
+        t_title = _clean_track(t_title)
         base = "%s - %s" % (t_artist, t_title)
     elif title and channel:
-        base, t_artist, t_title = "%s - %s" % (channel, title), channel, title
+        t_title = _clean_track(title)
+        base, t_artist = "%s - %s" % (channel, t_title), channel
     else:
         base, t_artist, t_title = title or fallback, "", title or fallback
     date = info.get("release_date") or info.get("upload_date") or ""
@@ -218,6 +291,23 @@ def pick_name(info, fallback="video"):
 def _parse_title(title):
     from . import mvtag
     return mvtag.parse_stem(title)
+
+
+NOISE_RE = re.compile(r"official|video|lyric|visuali[sz]er|audio|hd|4k|uhd", re.I)
+
+
+def _clean_track(title):
+    """"Dark Christmas (Official Video)" -> "Dark Christmas", "Ice Queen (Live)" stays: mvtag's reading of a
+    title, so the name is right also when mvtag can't look the video up"""
+    from . import mvtag
+    base, quals, feats = mvtag.clean_title(title)
+    base = (base or "").strip()
+    if not base:
+        return title
+    base += "".join(" (%s)" % q for q in quals if not NOISE_RE.search(q))
+    if feats:
+        base += " (feat. %s)" % ", ".join(feats)
+    return base
 
 
 def free_name(folder, base, ext=".mkv"):
@@ -286,7 +376,11 @@ class Saver(object):
             kept = self._make_mkv(media, out, tags, tools, hevc, status, cancelled)
             name = self._place(out, library, base)
             self._thumbnail(thumb, library, name, tools)
-            result = self._tag(library, name, tools, work, status, cancelled)
+            result = self._tag(library, name, tools, work, status, cancelled, tags)
+            if result["sure"] and "links this video" not in result["note"] and may_be_cover(info, result["artists"]):
+                result["sure"] = False
+                self.log("  %s's channel and description say this may be a cover, not %s's own"
+                         % (info.get("channel") or "The", " / ".join(result["artists"]) or "the artist"))
             result["kept"] = kept
             result["in_library"] = (self._into_library(library, os.path.basename(result["file"]), status)
                                     if self.rpc else None)
@@ -470,8 +564,27 @@ class Saver(object):
         mvtag.QUIET = True
         return mvtag
 
-    def _tag(self, library, name, tools, work, status, cancelled):
+    def _tag(self, library, name, tools, work, status, cancelled, tags=None):
+        """mvtag names, tags and files the clip. When it couldn't look it up (MusicBrainz or the network failed
+        it), once more in a while; if that fails too, the clip gets a plain .nfo with what YouTube said, so Kodi
+        takes it all the same (a later mvtag run does it properly)."""
         status("tagging")
+        mine = self._run_mvtag(library, name, tools, work, cancelled)
+        if mine["status"] == "error":
+            self.log("  mvtag couldn't look it up (%s), once more in %d s" % (mine.get("note") or "?", MVTAG_RETRY))
+            waited = time.monotonic()
+            while time.monotonic() - waited < MVTAG_RETRY:
+                if cancelled():
+                    raise Cancelled()
+                time.sleep(0.2)
+            mine = self._run_mvtag(library, name, tools, work, cancelled)
+        if mine["status"] in ("error", "skip"):
+            self._plain_nfo(library, mine["after"], tags or {})
+        return {"file": mine["after"], "title": mine.get("title") or "", "artists": mine.get("artists") or [],
+                "status": mine["status"], "sure": mine["status"] in SURE, "note": mine.get("note") or "",
+                "tagged": mine["status"] not in ("error", "skip")}
+
+    def _run_mvtag(self, library, name, tools, work, cancelled):
         mvtag = self._mvtag(tools)
         folder = os.path.join(self.dir, "mvtag")
         config = os.path.join(folder, "config.toml")
@@ -513,12 +626,41 @@ class Saver(object):
             raise SaveError("tagging", "mvtag didn't see %s" % name)
         if (mine.get("result") or "ok") != "ok":
             raise SaveError("tagging", mine["result"])
-        return {"file": mine["after"], "title": mine.get("title") or "", "artists": mine.get("artists") or [],
-                "status": mine["status"], "sure": mine["status"] in SURE, "note": mine.get("note") or ""}
+        return mine
+
+    def _plain_nfo(self, library, name, tags):
+        """A .nfo with what YouTube said (artist, title, year), when mvtag couldn't make one: Kodi needs one to
+        take the clip, and mvtag replaces it when it gets to the clip again"""
+        nfo = os.path.join(library, os.path.splitext(name)[0] + ".nfo")
+        if os.path.exists(nfo):
+            return
+        import xml.etree.ElementTree as ET
+        clean = lambda v: re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", "", v or "").strip()
+        stem = os.path.splitext(os.path.basename(name))[0]
+        artist, _, title = stem.partition(" - ")  # the file's name is the cleanest reading of YouTube's title
+        if not title:
+            artist, title = "", stem
+        root = ET.Element("musicvideo")
+        ET.SubElement(root, "title").text = clean(title) or clean(tags.get("title")) or stem
+        if clean(artist) or clean(tags.get("artist")):
+            ET.SubElement(root, "artist").text = clean(artist) or clean(tags.get("artist"))
+        if clean(tags.get("album")):
+            ET.SubElement(root, "album").text = clean(tags.get("album"))
+        date = clean(tags.get("date"))
+        if re.match(r"\d{4}", date):
+            ET.SubElement(root, "year").text = date[:4]
+        if clean(tags.get("purl")):
+            ET.SubElement(root, "plot").text = clean(tags.get("purl"))
+        tmp = os.path.join(library, ".%s.ytcast-part" % os.path.basename(nfo))
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n' +
+                    ET.tostring(root, encoding="unicode") + "\n")
+        os.replace(tmp, nfo)
+        self.log("  wrote a plain %s (mvtag couldn't tag it)" % os.path.basename(nfo))
 
     def _into_library(self, library, name, status, limit=600):
         """Kodi's library scan of the folder, followed until Kodi has the clip (mvtag only scans when it renamed
-        it). True when it's in, False when Kodi's scan ended without it, None when Kodi couldn't be asked."""
+        it). True when it's in, False when Kodi's scans ended without it, None when Kodi couldn't be asked."""
         status("library")
         ask = lambda method, params=None: _RpcKodi.ask(self.rpc, method, params)
         busy = lambda: bool((ask("XBMC.GetInfoBooleans", {"booleans": ["Library.IsScanningVideo"]}) or {})
@@ -529,25 +671,80 @@ class Saver(object):
             waited = time.monotonic()
             while busy() and not self._in_library(ask, name) and time.monotonic() - waited < limit:
                 time.sleep(1)
-            if not self._in_library(ask, name):
-                ask("VideoLibrary.Scan", {"directory": library.rstrip("/\\") + os.sep, "showdialogs": False})
-            started, seen = time.monotonic(), False
-            while True:
+            folder = self._kodi_folder(ask, library)
+            for attempt in (1, 2):
                 if self._in_library(ask, name):
                     self.log("  in Kodi's library")
                     return True
-                scanning = busy()
-                seen = seen or scanning
-                waited = time.monotonic() - started
-                if not scanning and (seen or waited > LIBRARY_START):
-                    self.log("  Kodi's library scan didn't take it: is the folder a music video source in Kodi?")
-                    return False
-                if waited > limit:
-                    return None
-                time.sleep(1)
+                self._show_kodi(library, name)
+                ask("VideoLibrary.Scan", {"directory": folder, "showdialogs": False})
+                found = self._follow_scan(ask, busy, name, limit)
+                if found is not False:
+                    if found:
+                        self.log("  in Kodi's library")
+                    return found
+                if attempt == 1:
+                    self.log("  Kodi's scan of %s didn't take it, once more" % folder)
+            self.log("  Kodi's library scan didn't take it: is the folder a music video source in Kodi?")
+            return False
         except Exception as e:
             self.log("  Kodi's library: %s" % e)
             return None
+
+    def _follow_scan(self, ask, busy, name, limit):
+        started, seen = time.monotonic(), False
+        while True:
+            if self._in_library(ask, name):
+                return True
+            scanning = busy()
+            seen = seen or scanning
+            waited = time.monotonic() - started
+            if not scanning and (seen or waited > LIBRARY_START):
+                return False
+            if waited > limit:
+                return None
+            time.sleep(1)
+
+    @staticmethod
+    def _kodi_folder(ask, library):
+        """The folder as Kodi's sources name it, which Kodi's scan needs: one folder can have two names (on
+        LibreELEC /media is /var/media), and a scan of a name no source has does nothing"""
+        want = os.path.realpath(library)
+        best = None
+        try:
+            sources = (ask("Files.GetSources", {"media": "video"}) or {}).get("sources") or []
+        except Exception:
+            sources = []
+        for source in sources:
+            path = source.get("file") or ""
+            if not path or "://" in path:
+                continue
+            real = os.path.realpath(path)
+            if (want == real or want.startswith(real.rstrip(os.sep) + os.sep)) and (best is None or
+                                                                                     len(real) > len(best[1])):
+                best = (path, real)
+        if best is None:
+            return library.rstrip("/\\") + os.sep
+        rest = os.path.relpath(want, best[1])
+        folder = best[0] if rest == "." else os.path.join(best[0], rest)
+        return folder.rstrip("/\\") + os.sep
+
+    @staticmethod
+    def _show_kodi(library, name):
+        """Makes Kodi read the folder anew. Kodi skips a folder that looks as it did at its last scan: by its
+        videos' names, sizes and dates, or by the folder's own time when it has no folders inside. An .nfo doesn't
+        count, so a clip Kodi saw before its .nfo was there would never get in. The clip gets one second more on
+        its date (Kodi looks at whole seconds), and the folder a new second."""
+        from . import mvtag
+        mvtag.nudge(os.path.join(library, name))
+        try:
+            before = int(os.stat(library).st_mtime)
+            while int(time.time()) <= before:
+                time.sleep(0.05)
+            now = time.time()
+            os.utime(library, (now, now))  # the time asked for: the kernel's own clock can lag a little
+        except OSError:
+            pass
 
     @staticmethod
     def _in_library(ask, name):
@@ -558,6 +755,8 @@ class Saver(object):
 
 class _RpcKodi(object):
     """mvtag's Kodi, through Kodi's own JSON-RPC (no web server, no password)"""
+
+    adds_new = False  # the saver sees to that itself, in its "library" step
 
     def __init__(self, mvtag, rpc):
         self.mvtag = mvtag

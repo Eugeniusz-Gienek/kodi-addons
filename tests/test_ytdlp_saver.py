@@ -105,17 +105,38 @@ def fake_web_json(self, url, interval, data=None, cache_key=None, cache_if=None)
 
 
 class FakeKodi(object):
-    """Kodi's JSON-RPC: a library scan takes the clips in the folders scanned, unless takes is False (a folder
-    that isn't a music video source in Kodi). Like Kodi, its update command is a toggle: asked while a scan or
-    clean runs (busy), it stops that instead of scanning."""
+    """Kodi's JSON-RPC. As Kodi's scanner does (VideoInfoScanner), a scan takes the clips that have an .nfo, and
+    remembers the folder by its videos' names, sizes and dates once it found something: while those stay the
+    same, it skips the folder, whatever happens to the .nfo files. takes False: the folder isn't a music video
+    source in Kodi. The update command is a toggle: asked while a scan or clean runs (busy), it stops that."""
 
-    def __init__(self):
+    def __init__(self, home):
+        self.home = home  # the folder scanned when no folder is given
+        self.library = {}  # file name -> folder
+        self.hashes = {}
         self.calls = []
         self.scanned = []
         self.takes = True
         self.scanning = []  # what Library.IsScanningVideo says next, one answer each time
         self.busy = 0  # Kodi scans or cleans: how many more looks Library.IsScanningVideo says so
         self.stopped = 0  # scans asked while busy, which stopped the running job instead
+        self.sources = []  # Kodi's video sources; when set, a scan of a folder outside them does nothing
+
+    def scan(self, folder):
+        self.scanned.append(folder)
+        if not self.takes:
+            return
+        folder = folder or (self.sources or [self.home])[0]
+        videos = sorted(n for n in os.listdir(folder) if n.endswith(".mkv") and not n.startswith("."))
+        stats = [os.stat(os.path.join(folder, n)) for n in videos]
+        seen = [(n, s.st_size, int(s.st_mtime)) for n, s in zip(videos, stats)]
+        key = os.path.realpath(folder)
+        if self.hashes.get(key) == seen:
+            return  # "Skipping dir due to no change"
+        found = [n for n in videos if os.path.exists(os.path.join(folder, n[:-4] + ".nfo"))]
+        self.library.update({n: folder for n in found})
+        if found:
+            self.hashes[key] = seen
 
     def __call__(self, request):
         r = json.loads(request)
@@ -130,15 +151,18 @@ class FakeKodi(object):
             result = {"Library.IsScanningVideo": answer}
         else:
             result = {"Textures.GetTextures": {"textures": []}}.get(r["method"], "OK")
+        if r["method"] == "Files.GetSources":
+            result = {"sources": [{"file": f, "label": os.path.basename(f.rstrip("/"))} for f in self.sources]}
         if r["method"] == "VideoLibrary.Scan":
+            folder = params.get("directory") or ""
             if self.busy:
                 self.busy, self.stopped = 0, self.stopped + 1
-            else:
-                self.scanned.append(params.get("directory"))
+            elif not folder or not self.sources or any(folder.startswith(f) for f in self.sources):
+                self.scan(folder)
         if r["method"] == "VideoLibrary.GetMusicVideos":
             name = (params.get("filter") or {}).get("value")
-            found = [{"musicvideoid": 1, "label": name} for folder in self.scanned
-                     if self.takes and name and os.path.exists(os.path.join(folder, name))]
+            found = [{"musicvideoid": i + 1, "label": n, "file": os.path.join(folder, n)}
+                     for i, (n, folder) in enumerate(sorted(self.library.items())) if name in (None, n)]
             result = {"musicvideos": found, "limits": {"start": 0, "end": len(found), "total": len(found)}}
         return json.dumps({"jsonrpc": "2.0", "id": r["id"], "result": result})
 
@@ -152,7 +176,9 @@ class SaverTest(unittest.TestCase):
         make_video(os.path.join(self.library, "NIGHTWISH - Nemo.mkv"), "320x180", "h264", 2)
         self.data = os.path.join(self.tmp, "data")
         self.logged = []
-        self.kodi = FakeKodi()
+        with open(os.path.join(self.library, "NIGHTWISH - Nemo.nfo"), "w", encoding="utf-8") as f:
+            f.write("<musicvideo><title>Nemo</title><artist>Nightwish</artist></musicvideo>")
+        self.kodi = FakeKodi(self.library)
         self.steps = []
         FakeYoutubeDL.made = {"size": "1920x1080", "vcodec": "h264"}
         FakeYoutubeDL.info = {
@@ -210,7 +236,7 @@ class SaverTest(unittest.TestCase):
     def test_save_not_taken_by_kodi(self):
         """Saved, but Kodi's scan doesn't take it (the folder isn't a music video source there): said so"""
         self.kodi.takes = False
-        self.kodi.scanning = [False, True, True, False]
+        self.kodi.scanning = [False, True, False, True, False]  # idle; its scan; once more, another scan
         result = self.make().save("dlrQFzLneY4", self.library, status=self.status)
         self.assertEqual(result["file"], "TARJA - Dark Christmas.mkv")
         self.assertIs(result["in_library"], False)
@@ -226,6 +252,120 @@ class SaverTest(unittest.TestCase):
         result = self.make().save("dlrQFzLneY4", self.library, status=status)
         self.assertIs(result["in_library"], True)
         self.assertEqual(self.kodi.stopped, 0)
+
+    def test_save_into_kodis_folder_name(self):
+        """The library folder chosen as /var/media/..., Kodi's source as /media/... (the same folder on
+        LibreELEC): Kodi's scan is asked for the source's name, which is the one it scans"""
+        real = os.path.join(self.tmp, "var", "media")
+        os.makedirs(real)
+        shutil.move(self.library, os.path.join(real, "Wideo"))
+        os.symlink(real, os.path.join(self.tmp, "media"))
+        self.library = os.path.join(real, "Wideo")
+        source = os.path.join(self.tmp, "media", "Wideo") + os.sep
+        self.kodi.sources = [source]
+        result = self.make().save("dlrQFzLneY4", self.library, status=self.status)
+        self.assertIs(result["in_library"], True)
+        self.assertIn(source, self.kodi.scanned)
+
+    def test_save_when_musicbrainz_fails(self):
+        """MusicBrainz can't be reached: mvtag tries once more a while later, then the clip gets a plain .nfo
+        with what YouTube said, so Kodi takes it all the same"""
+        def down(self, url, interval, data=None, cache_key=None, cache_if=None):
+            raise mvtag.NetError("MusicBrainz: HTTP 503")
+        mvtag.Web.json = down
+        retry, saver.MVTAG_RETRY = saver.MVTAG_RETRY, 0.2
+        try:
+            result = self.make().save("dlrQFzLneY4", self.library, status=self.status)
+        finally:
+            saver.MVTAG_RETRY = retry
+        self.assertEqual((result["status"], result["sure"], result["tagged"]), ("error", False, False))
+        self.assertIs(result["in_library"], True)
+        self.assertEqual(sum("once more" in line for line in self.logged), 1)
+        stem = os.path.splitext(result["file"])[0]
+        nfo = open(os.path.join(self.library, stem + ".nfo"), encoding="utf-8").read()
+        self.assertIn("<title>Dark Christmas</title>", nfo)
+        self.assertIn("<artist>TARJA</artist>", nfo)
+        self.assertIn("<year>2023</year>", nfo)
+
+    def test_kodi_saw_it_without_its_nfo(self):
+        """Kodi scans the folder while the clip has no .nfo yet: it rejects the clip, remembers the folder, and
+        would skip it from then on. The saver makes it look again."""
+        def status(step, fraction=None):
+            if step == "tagging":
+                self.kodi.scan(self.library)
+                self.assertIn("NIGHTWISH - Nemo.mkv", self.kodi.library)
+                self.assertNotIn("TARJA - Dark Christmas.mkv", self.kodi.library)
+        result = self.make().save("dlrQFzLneY4", self.library, status=status)
+        self.assertIs(result["in_library"], True)
+
+    def test_mvtag_run_by_hand(self):
+        """A clip Kodi rejected for want of an .nfo, then mvtag run on it by hand: mvtag gets it into Kodi"""
+        shutil.copy(os.path.join(self.library, "NIGHTWISH - Nemo.mkv"),
+                    os.path.join(self.library, "TARJA - Dark Christmas.mkv"))
+        self.kodi.scan(self.library)
+        clip = os.path.join(self.library, "TARJA - Dark Christmas.mkv")
+        date = int(os.stat(clip).st_mtime)
+        kodi = saver._RpcKodi(mvtag, self.kodi)
+        kodi.adds_new = True  # as mvtag's own connection to Kodi
+        work = os.path.join(self.data, "hand")
+        mvtag.run(mvtag.parse_args([self.library, "--match", "Dark Christmas", "--apply", "--workdir", work,
+                                    "--config", os.path.join(work, "config.toml")]), kodi=kodi)
+        self.assertIn("TARJA - Dark Christmas.mkv", self.kodi.library)
+        self.assertLessEqual(abs(int(os.stat(clip).st_mtime) - date), 1)  # its date as good as kept
+
+    def test_folder_gets_a_new_second(self):
+        """A folder without folders inside is remembered by its own time instead: it gets a new second"""
+        before = int(os.stat(self.library).st_mtime)
+        saver.Saver._show_kodi(self.library, "NIGHTWISH - Nemo.mkv")
+        self.assertGreater(int(os.stat(self.library).st_mtime), before)
+
+    def test_save_cover(self):
+        """A cover named "ORIGINAL - Title (cover by PERFORMER)" on the performer's channel, which has the band's
+        new name; YouTube's music details and MusicBrainz both offer the original. It's filed under the band, as a
+        cover, and marked as worth a look."""
+        FakeYoutubeDL.info = dict(
+            FakeYoutubeDL.info, id="loKqHFV5o2M", channel="NOAPOLOGY", uploader="NOAPOLOGY", artist="KISS",
+            track="I Was Made For Lovin' You",
+            title="KISS - I Was Made For Lovin' You (cover by @Sershen & Zar\u00edtskaya feat. @Halocene)")
+        original = dict(RECORDING, id="rec-9", title="I Was Made for Lovin\u2019 You")
+        original["artist-credit"] = [{"name": "KISS", "joinphrase": "", "artist": {"id": "kiss", "name": "KISS"}}]
+        original["first-release-date"] = "1979-05-23"
+
+        def web(self, url, interval, data=None, cache_key=None, cache_if=None):
+            if "/url?" in url:
+                return {"relations": []}
+            return {"recordings": [original]} if "/recording?" in url else {"aliases": [], "genres": []}
+        mvtag.Web.json = web
+        os.makedirs(os.path.join(self.data, "mvtag"))
+        with open(os.path.join(self.data, "mvtag", "config.toml"), "w", encoding="utf-8") as f:
+            # capitals in names aren't trusted (file names have them) without an alias
+            f.write('[aliases]\n"Noapology" = "NOAPOLOGY"\n"Sershen & Zaritskaya" = "NOAPOLOGY"\n')
+        result = self.make().save("loKqHFV5o2M", self.library, status=self.status)
+        self.assertEqual(result["file"], "NOAPOLOGY - I Was Made For Lovin' You (feat. Halocene) (KISS Cover).mkv")
+        self.assertEqual(result["artists"], ["NOAPOLOGY"])
+        self.assertFalse(result["sure"])
+        self.assertIs(result["in_library"], True)
+
+    def test_covers(self):
+        """Who performs a cover: the channel, unless it's a label's, a guest's or the original artist's"""
+        for title, channel, name in (
+                ("AC/DC - Back in Black (cover by Sershen&Zaritskaya)", "NOAPOLOGY",
+                 "NOAPOLOGY - Back in Black (AC-DC Cover)"),
+                ("KISS - Lovin' You (cover by A & B feat. Halocene)", "Halocene",
+                 "A & B - Lovin' You (feat. Halocene) (KISS Cover)"),
+                ("Nightwish - Nemo (Metal Cover by Dianne)", "Napalm Records", "Dianne - Nemo (Nightwish Cover)"),
+                ("Adele - Hello (Metal Cover)", "Leo Moracchioli", "Leo Moracchioli - Hello (Adele Cover)"),
+                ("Zombie (cover by Violet Orlandi)", "Violet Orlandi", "Violet Orlandi - Zombie (Cover)"),
+                # not a stranger's cover: as before
+                ("HALESTORM - Bad Romance (Cover)", "Halestorm", "HALESTORM - Bad Romance (Cover)"),
+                ("Beyond The Black - In The Air Tonight (Phil Collins Cover)", "Napalm Records",
+                 "Beyond The Black - In The Air Tonight (Phil Collins Cover)"),
+                ("Discover - Covered in Snow", "Discover", "Discover - Covered in Snow")):
+            self.assertEqual(saver.pick_name({"title": title, "channel": channel})[0], name)
+        kiss = {"title": "KISS - Lovin' You", "channel": "Some Band", "description": "Our cover of the KISS classic!"}
+        self.assertTrue(saver.may_be_cover(kiss, ["KISS"]))
+        self.assertFalse(saver.may_be_cover(dict(kiss, channel="KISS"), ["KISS"]))
+        self.assertFalse(saver.may_be_cover(dict(kiss, description="Official video"), ["KISS"]))
 
     def test_save_without_kodi(self):
         """No Kodi to ask (rpc None): saved, and nobody can tell about the library"""
@@ -323,7 +463,7 @@ class SaverTest(unittest.TestCase):
         with self.assertRaises(saver.Cancelled):
             self.make().save("dlrQFzLneY4", self.library, status=lambda s, f=None: stop.append(s),
                              cancelled=lambda: "video" in stop)
-        self.assertEqual(sorted(os.listdir(self.library)), ["NIGHTWISH - Nemo.mkv"])
+        self.assertEqual(sorted(os.listdir(self.library)), ["NIGHTWISH - Nemo.mkv", "NIGHTWISH - Nemo.nfo"])
 
     def test_no_ffmpeg(self):
         real = saver.find_tools

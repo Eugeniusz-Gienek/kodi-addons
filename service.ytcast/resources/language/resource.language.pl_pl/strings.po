@@ -422,3 +422,7 @@ msgstr "Przerwać zapisywanie %s?"
 msgctxt "#30182"
 msgid "Take %s off the saving queue?"
 msgstr "Usunąć %s z kolejki zapisywania?"
+
+msgctxt "#30183"
+msgid "Saved as %s, but mvtag couldn't look it up (MusicBrainz didn't answer), so it has only what YouTube says. Run mvtag on it later."
+msgstr "Zapisano jako %s, ale mvtag nie mógł go wyszukać (MusicBrainz nie odpowiedział), więc ma tylko dane z YouTube. Uruchom później na nim mvtag."

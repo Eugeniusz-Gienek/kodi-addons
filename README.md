@@ -120,6 +120,11 @@ the receiver offers to install):
 - it goes into Kodi's library straight away (the progress bar waits until Kodi has it), and cached pictures that
   changed are dropped. When Kodi's scan doesn't take it, the TV says so: the folder then isn't in Kodi's videos
   with its content set to music videos
+- a cover goes under whoever plays it: `KISS - Title (cover by BAND)` becomes `BAND - Title (KISS Cover)`. The band's
+  name is the channel's (what it's called today), unless the channel is a label's or a guest's. When only the
+  description speaks of a cover, the TV asks to have a look at the video's details
+- when MusicBrainz doesn't answer, mvtag tries once more a little later; if it still can't, the clip gets a plain
+  `.nfo` with what YouTube says, so Kodi takes it, and the TV says so (an mvtag run on it later does it properly)
 - the downloads go to a hidden folder in the library folder (the same disk, so nothing is copied twice and the box's
   own disk isn't filled), and are gone afterwards, also when saving fails or is stopped
 
