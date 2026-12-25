@@ -1,0 +1,84 @@
+# Kodi Media Center language file
+# Addon Name: Music Videos by File Name
+# Addon id: metadata.musicvideos.filenames
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Language: uk_ua\n"
+
+msgctxt "#30000"
+msgid "General"
+msgstr "Загальне"
+
+msgctxt "#30001"
+msgid "Use it for my music video folders…"
+msgstr "Використовувати для моїх тек із кліпами…"
+
+msgctxt "#30011"
+msgid "For folders that so far only take videos with an .nfo file (\"Local information only\"). What's in the library stays as it is."
+msgstr "Для тек, які досі приймають лише відео з файлом .nfo («Лише локальна інформація»). Те, що вже є в бібліотеці, лишається без змін."
+
+msgctxt "#30002"
+msgid "Look for new videos"
+msgstr "Шукати нові відео"
+
+msgctxt "#30012"
+msgid "In the folders this is used for, and not while something plays. New videos then show up in the library by themselves."
+msgstr "У теках, для яких використовується доповнення, і не під час відтворення. Тоді нові відео самі з'являються в бібліотеці."
+
+msgctxt "#30003"
+msgid "Folder's name as the artist"
+msgstr "Назва теки як виконавець"
+
+msgctxt "#30013"
+msgid "When the file's name doesn't have one, as in \"Band/Song.mp4\". Not for files right in the main folder."
+msgstr "Коли його немає в назві файлу, як-от «Гурт/Пісня.mp4». Не для файлів просто в головній теці."
+
+msgctxt "#30004"
+msgid "Stop using it…"
+msgstr "Більше не використовувати…"
+
+msgctxt "#30014"
+msgid "Do this before you remove the add-on: Kodi doesn't look into folders whose information provider is gone."
+msgstr "Зробіть це, перш ніж видалити доповнення: Kodi не заглядає в теки, постачальника інформації яких уже немає."
+
+msgctxt "#30020"
+msgid "Never"
+msgstr "Ніколи"
+
+msgctxt "#30021"
+msgid "Every 15 minutes"
+msgstr "Кожні 15 хвилин"
+
+msgctxt "#30022"
+msgid "Every hour"
+msgstr "Щогодини"
+
+msgctxt "#30023"
+msgid "Every 6 hours"
+msgstr "Кожні 6 годин"
+
+msgctxt "#30024"
+msgid "Once a day"
+msgstr "Раз на день"
+
+msgctxt "#32020"
+msgid "No music video folder here takes only local information (.nfo files), so there's nothing to change. To use it by hand: Videos > Files, hold the folder, Set content, Music videos, and choose this information provider. If Kodi asks whether to refresh the folder, say No: Yes takes its videos out of the library first."
+msgstr "Жодна тека з кліпами тут не бере лише локальну інформацію (файли .nfo), тож міняти нічого. Вручну: Відео > Файли, утримуйте теку, Задати вміст, Музичні кліпи й виберіть цього постачальника інформації. Якщо Kodi спитає, чи оновити теку, виберіть Ні: Так спершу забирає її відео з бібліотеки."
+
+msgctxt "#32021"
+msgid "It's in use for:[CR]%s"
+msgstr "Використовується для:[CR]%s"
+
+msgctxt "#32022"
+msgid "Kodi adds only music videos with an .nfo file here. Should it add the others too, by their file name (Band - Song)? What's in the library stays as it is.[CR]%s"
+msgstr "Kodi додає звідси лише кліпи з файлом .nfo. Додавати й решту, за назвою файлу (Гурт - Пісня)? Те, що вже є в бібліотеці, лишається без змін.[CR]%s"
+
+msgctxt "#32023"
+msgid "From now on only music videos with an .nfo file again? What's in the library stays.[CR]%s"
+msgstr "Відтепер знову лише кліпи з файлом .nfo? Те, що вже є в бібліотеці, лишається.[CR]%s"
+
+msgctxt "#32024"
+msgid "It isn't in use for any folder."
+msgstr "Не використовується для жодної теки."

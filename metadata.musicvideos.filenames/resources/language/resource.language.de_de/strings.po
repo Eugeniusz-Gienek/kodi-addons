@@ -1,0 +1,84 @@
+# Kodi Media Center language file
+# Addon Name: Music Videos by File Name
+# Addon id: metadata.musicvideos.filenames
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Language: de_de\n"
+
+msgctxt "#30000"
+msgid "General"
+msgstr "Allgemein"
+
+msgctxt "#30001"
+msgid "Use it for my music video folders…"
+msgstr "Für meine Musikvideo-Ordner verwenden…"
+
+msgctxt "#30011"
+msgid "For folders that so far only take videos with an .nfo file (\"Local information only\"). What's in the library stays as it is."
+msgstr "Für Ordner, die bisher nur Videos mit .nfo-Datei aufnehmen („Nur lokale Informationen“). Was in der Bibliothek ist, bleibt, wie es ist."
+
+msgctxt "#30002"
+msgid "Look for new videos"
+msgstr "Nach neuen Videos suchen"
+
+msgctxt "#30012"
+msgid "In the folders this is used for, and not while something plays. New videos then show up in the library by themselves."
+msgstr "In den Ordnern, für die das Add-on verwendet wird, und nicht während der Wiedergabe. Neue Videos tauchen dann von selbst in der Bibliothek auf."
+
+msgctxt "#30003"
+msgid "Folder's name as the artist"
+msgstr "Ordnername als Interpret"
+
+msgctxt "#30013"
+msgid "When the file's name doesn't have one, as in \"Band/Song.mp4\". Not for files right in the main folder."
+msgstr "Wenn der Dateiname keinen hat, wie bei „Band/Song.mp4“. Nicht für Dateien direkt im Hauptordner."
+
+msgctxt "#30004"
+msgid "Stop using it…"
+msgstr "Nicht mehr verwenden…"
+
+msgctxt "#30014"
+msgid "Do this before you remove the add-on: Kodi doesn't look into folders whose information provider is gone."
+msgstr "Vor dem Entfernen des Add-ons: In Ordner, deren Informationsquelle fehlt, schaut Kodi nicht mehr hinein."
+
+msgctxt "#30020"
+msgid "Never"
+msgstr "Nie"
+
+msgctxt "#30021"
+msgid "Every 15 minutes"
+msgstr "Alle 15 Minuten"
+
+msgctxt "#30022"
+msgid "Every hour"
+msgstr "Jede Stunde"
+
+msgctxt "#30023"
+msgid "Every 6 hours"
+msgstr "Alle 6 Stunden"
+
+msgctxt "#30024"
+msgid "Once a day"
+msgstr "Einmal am Tag"
+
+msgctxt "#32020"
+msgid "No music video folder here takes only local information (.nfo files), so there's nothing to change. To use it by hand: Videos > Files, hold the folder, Set content, Music videos, and choose this information provider. If Kodi asks whether to refresh the folder, say No: Yes takes its videos out of the library first."
+msgstr "Hier nutzt kein Musikvideo-Ordner nur lokale Informationen (.nfo-Dateien), es gibt also nichts zu ändern. Von Hand: Videos > Dateien, Ordner gedrückt halten, Inhalt festlegen, Musikvideos, und diese Informationsquelle wählen. Fragt Kodi, ob der Ordner aktualisiert werden soll, dann Nein: Ja nimmt seine Videos zuerst aus der Bibliothek."
+
+msgctxt "#32021"
+msgid "It's in use for:[CR]%s"
+msgstr "Es wird verwendet für:[CR]%s"
+
+msgctxt "#32022"
+msgid "Kodi adds only music videos with an .nfo file here. Should it add the others too, by their file name (Band - Song)? What's in the library stays as it is.[CR]%s"
+msgstr "Kodi nimmt hier nur Musikvideos mit .nfo-Datei auf. Soll es auch die anderen aufnehmen, nach dem Dateinamen (Band - Song)? Was in der Bibliothek ist, bleibt, wie es ist.[CR]%s"
+
+msgctxt "#32023"
+msgid "From now on only music videos with an .nfo file again? What's in the library stays.[CR]%s"
+msgstr "Ab jetzt wieder nur Musikvideos mit .nfo-Datei? Was in der Bibliothek ist, bleibt.[CR]%s"
+
+msgctxt "#32024"
+msgid "It isn't in use for any folder."
+msgstr "Es wird für keinen Ordner verwendet."

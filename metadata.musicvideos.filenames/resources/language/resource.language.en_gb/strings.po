@@ -1,0 +1,84 @@
+# Kodi Media Center language file
+# Addon Name: Music Videos by File Name
+# Addon id: metadata.musicvideos.filenames
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Language: en_gb\n"
+
+msgctxt "#30000"
+msgid "General"
+msgstr ""
+
+msgctxt "#30001"
+msgid "Use it for my music video folders…"
+msgstr ""
+
+msgctxt "#30011"
+msgid "For folders that so far only take videos with an .nfo file (\"Local information only\"). What's in the library stays as it is."
+msgstr ""
+
+msgctxt "#30002"
+msgid "Look for new videos"
+msgstr ""
+
+msgctxt "#30012"
+msgid "In the folders this is used for, and not while something plays. New videos then show up in the library by themselves."
+msgstr ""
+
+msgctxt "#30003"
+msgid "Folder's name as the artist"
+msgstr ""
+
+msgctxt "#30013"
+msgid "When the file's name doesn't have one, as in \"Band/Song.mp4\". Not for files right in the main folder."
+msgstr ""
+
+msgctxt "#30004"
+msgid "Stop using it…"
+msgstr ""
+
+msgctxt "#30014"
+msgid "Do this before you remove the add-on: Kodi doesn't look into folders whose information provider is gone."
+msgstr ""
+
+msgctxt "#30020"
+msgid "Never"
+msgstr ""
+
+msgctxt "#30021"
+msgid "Every 15 minutes"
+msgstr ""
+
+msgctxt "#30022"
+msgid "Every hour"
+msgstr ""
+
+msgctxt "#30023"
+msgid "Every 6 hours"
+msgstr ""
+
+msgctxt "#30024"
+msgid "Once a day"
+msgstr ""
+
+msgctxt "#32020"
+msgid "No music video folder here takes only local information (.nfo files), so there's nothing to change. To use it by hand: Videos > Files, hold the folder, Set content, Music videos, and choose this information provider. If Kodi asks whether to refresh the folder, say No: Yes takes its videos out of the library first."
+msgstr ""
+
+msgctxt "#32021"
+msgid "It's in use for:[CR]%s"
+msgstr ""
+
+msgctxt "#32022"
+msgid "Kodi adds only music videos with an .nfo file here. Should it add the others too, by their file name (Band - Song)? What's in the library stays as it is.[CR]%s"
+msgstr ""
+
+msgctxt "#32023"
+msgid "From now on only music videos with an .nfo file again? What's in the library stays.[CR]%s"
+msgstr ""
+
+msgctxt "#32024"
+msgid "It isn't in use for any folder."
+msgstr ""

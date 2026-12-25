@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<addon id="metadata.musicvideos.filenames" name="Music Videos by File Name" version="0.1.0" provider-name="Eugeniusz-Gienek">
+  <requires>
+    <import addon="xbmc.python" version="3.0.0"/>
+    <import addon="xbmc.metadata" version="2.1.0"/>
+  </requires>
+  <extension point="xbmc.metadata.scraper.musicvideos" library="scraper.py" language="multi"/>
+  <extension point="xbmc.service" library="service.py"/>
+  <extension point="xbmc.addon.metadata">
+    <summary lang="en_GB">Gets music videos into the library by their file name</summary>
+    <summary lang="pl_PL">Dodaje teledyski do biblioteki według nazwy pliku</summary>
+    <summary lang="de_DE">Bringt Musikvideos nach ihrem Dateinamen in die Bibliothek</summary>
+    <summary lang="uk_UA">Додає кліпи до бібліотеки за назвою файлу</summary>
+    <description lang="en_GB">Kodi adds a music video to its library only when an information provider knows it, or when there's an .nfo file next to it. Your own songs, live recordings and rare clips are left out. This provider reads the file's name instead: "Band - Song.mp4" is Song by Band, and that's enough. Files with an .nfo keep what it says.
+After it's installed, it asks once whether to use it for your music video folders. It also has Kodi look for new files now and then, so they show up in the library by themselves. Nothing is looked up on the internet.</description>
+    <description lang="pl_PL">Kodi dodaje teledysk do biblioteki tylko wtedy, gdy zna go dostawca informacji albo gdy obok leży plik .nfo. Własne utwory, nagrania z koncertów i rzadkie klipy zostają pominięte. Ten dostawca czyta zamiast tego nazwę pliku: „Zespół - Utwór.mp4” to Utwór zespołu Zespół, i to wystarczy. Pliki z .nfo zachowują to, co w nim jest.
+Po instalacji pyta raz, czy używać go dla twoich folderów z teledyskami. Co jakiś czas każe też Kodi poszukać nowych plików, więc same pojawiają się w bibliotece. Niczego nie szuka w internecie.</description>
+    <description lang="de_DE">Kodi nimmt ein Musikvideo nur in die Bibliothek auf, wenn eine Informationsquelle es kennt oder eine .nfo-Datei daneben liegt. Eigene Songs, Livemitschnitte und seltene Clips bleiben draußen. Diese Quelle liest stattdessen den Dateinamen: „Band - Song.mp4“ ist Song von Band, und das reicht. Dateien mit .nfo behalten, was darin steht.
+Nach der Installation fragt sie einmal, ob sie für deine Musikvideo-Ordner verwendet werden soll. Außerdem lässt sie Kodi ab und zu nach neuen Dateien suchen, sodass sie von selbst in der Bibliothek auftauchen. Im Internet wird nichts gesucht.</description>
+    <description lang="uk_UA">Kodi додає кліп до бібліотеки, лише якщо його знає постачальник інформації або поруч лежить файл .nfo. Власні пісні, записи з концертів і рідкісні кліпи лишаються поза нею. Цей постачальник натомість читає назву файлу: «Гурт - Пісня.mp4» — це Пісня гурту Гурт, і цього досить. Файли з .nfo зберігають те, що в ньому написано.
+Після встановлення він один раз питає, чи використовувати його для ваших тек із кліпами. А ще час від часу просить Kodi шукати нові файли, тож вони самі з'являються в бібліотеці. В інтернеті нічого не шукає.</description>
+    <platform>all</platform>
+    <license>MIT</license>
+    <source>https://github.com/Eugeniusz-Gienek/kodi-addons</source>
+    <website>https://eugeniusz-gienek.github.io/kodi-addons/</website>
+    <news>v0.1.0
+- first version</news>
+    <assets>
+      <icon>resources/icon.png</icon>
+    </assets>
+  </extension>
+</addon>

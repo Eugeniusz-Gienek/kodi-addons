@@ -39,6 +39,34 @@ While it runs, what's needed to connect is on Kodi's home window, readable with 
 | `Window(Home).Property(kmsvnc.pointer)` | `mouse` or `touch` |
 | `Window(Home).Property(kmsvnc.error)` | why it isn't running, when it isn't |
 
+## Music Videos by File Name
+
+Kodi adds a music video to its library only when an information provider knows it, or when there's an `.nfo` file next to
+it. Your own songs, live recordings and rare clips are left out, however well the file is named. This add-on is an
+information provider that reads just that name: `Band - Song.mp4` is *Song* by *Band*, and that's enough. Nothing is
+looked up on the internet, and files with an `.nfo` keep what it says.
+
+Install it, and it asks once on the TV whether to use it for the music video folders that so far take only "Local
+information only". Say yes, and Kodi goes through them right away. From then on it also has Kodi look for new files every
+hour (or as often as the settings say, or never), when nothing plays, so they show up in the library by themselves.
+
+- `Band feat. Guest - Song` is by both; "(Official Video)", "[4K]", a YouTube id and a leading track number are left out;
+  "(Live)", "(Acoustic)" and the like stay
+- `Band/Song.mp4` is by Band (can be switched off), and a year in brackets at the end is the year
+- names Kodi cuts are put right: it takes "AC-DC - Thunderstruck" for the director's cut ("DC") of "AC"
+- what's in the library already isn't touched, and neither is what you edited
+- the same folder can go back to "Local information only" in the add-on's settings, which is to be done **before removing
+  the add-on**: Kodi doesn't look into folders whose information provider is gone
+
+To set it up by hand (for a new folder, one with another provider, or when Kodi's library is on a MySQL server): Videos >
+Files, hold the folder, *Set content* / *Change content*, *Music videos*, and pick it as the information provider. If Kodi
+then asks whether to refresh the folder, say **No**: *Yes* first takes everything in that folder out of the library, with
+play counts and tags.
+
+How the switch works, for the curious: Kodi has no way for add-ons to set a folder's information provider, so the add-on
+changes that one field in Kodi's video database itself, and has Kodi forget which files of the folder it has already
+seen, as it doesn't look at those twice.
+
 ## YouTube Cast Receiver
 
 Kodi shows up in the cast list of the YouTube and YouTube Music apps on phones and tablets in your network, like a
