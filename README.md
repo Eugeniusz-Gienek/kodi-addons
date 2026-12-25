@@ -67,6 +67,32 @@ How the switch works, for the curious: Kodi has no way for add-ons to set a fold
 changes that one field in Kodi's video database itself, and has Kodi forget which files of the folder it has already
 seen, as it doesn't look at those twice.
 
+### For app developers (Music Videos by File Name)
+
+A remote app can ask about a folder and have the add-on used for it, which spares people the way through Kodi's menus
+([Kinopilot](https://github.com/Eugeniusz-Gienek/kinopilot) does that when Kodi leaves a video out). Both go through
+`JSONRPC.NotifyAll`, with any `sender` and `data` of `{"id": "<anything>", "folder": "<the folder, as Kodi writes it>"}`:
+
+| `message` | |
+|---|---|
+| `filenames.about` | what Kodi has the folder as |
+| `filenames.use` | goes by file names there from now on. Ask the person first |
+
+The answer is in the info label `Window(Home).Property(filenames.answer)`, within a second or so: the same `id`, the
+`folder` that decides (this one or one it's in), and `state`:
+
+| `state` | |
+|---|---|
+| `ours` | goes by file names |
+| `local` | music videos, "Local information only" |
+| `other` | music videos, another information provider |
+| `films` | films or TV shows; `filenames.use` leaves these alone |
+| `none` | Kodi doesn't look into it; `filenames.use` makes it a music video folder |
+| `unavailable` | Kodi's library is on a MySQL server, so it has to be set by hand |
+
+Then update the library from that folder (`VideoLibrary.Scan`). `Window(Home).Property(filenames.version)` is set while the
+add-on runs.
+
 ## YouTube Cast Receiver
 
 Kodi shows up in the cast list of the YouTube and YouTube Music apps on phones and tablets in your network, like a

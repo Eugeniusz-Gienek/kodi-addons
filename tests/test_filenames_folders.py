@@ -26,9 +26,10 @@ class InKodisDatabase(unittest.TestCase):
         for version in (99, 131):
             db = sqlite3.connect(os.path.join(self.dir.name, "MyVideos%d.db" % version))
             db.execute("CREATE TABLE path (idPath integer primary key, strPath text, strContent text, strScraper text,"
-                       " strHash text, strSettings text)")
+                       " strHash text, strSettings text, scanRecursive integer, useFolderNames bool, noUpdate bool,"
+                       " exclude bool, idParentPath integer)")
             if version == 131:
-                db.executemany("INSERT INTO path VALUES (?, ?, ?, ?, ?, ?)", ROWS)
+                db.executemany("INSERT INTO path (idPath, strPath, strContent, strScraper, strHash, strSettings) VALUES (?, ?, ?, ?, ?, ?)", ROWS)
             db.commit()
             db.close()
 
@@ -53,6 +54,39 @@ class InKodisDatabase(unittest.TestCase):
         folders.switch(OURS, LOCAL)
         self.assertEqual(["/clips/", "smb://nas/100%/"], folders.of(LOCAL))
         self.assertEqual([], folders.switch(OURS, LOCAL))
+
+    def test_what_a_folder_is(self):
+        folders = Folders(self.dir.name)
+        self.assertEqual(("local", "/clips/"), folders.about("/clips/Band/"))
+        self.assertEqual(("other", "/clips_2/"), folders.about("/clips_2/"))
+        self.assertEqual(("films", "/films/"), folders.about("/films/Old ones/"))
+        self.assertEqual(("none", "/holidays/2019/"), folders.about("/holidays/2019/"))
+
+    def test_used_for_one_folder(self):
+        folders = Folders(self.dir.name)
+        # The one it's in decides
+        self.assertEqual(("ours", "/clips/"), folders.use_for("/clips/Band/"))
+        self.assertEqual(["smb://nas/100%/"], folders.of(LOCAL))
+        self.assertEqual(("ours", "/clips_2/"), folders.use_for("/clips_2/"))
+        # Not music videos so far
+        self.assertEqual(("ours", "/holidays/2019/"), folders.use_for("/holidays/2019/"))
+        self.assertEqual(("ours", "/holidays/2019/"), folders.about("/holidays/2019/Day 1/"))
+        self.assertEqual(("none", "/holidays/"), folders.about("/holidays/"))
+        # Films stay films
+        self.assertEqual(("films", "/films/"), folders.use_for("/films/"))
+        self.assertEqual((4, LOCAL, "jkl"), self.rows()[3])
+        self.assertEqual([(1, OURS, None), (2, None, None), (3, OURS, None)], self.rows()[:3])
+
+    def test_a_folder_kodi_was_told_to_leave_out(self):
+        db = sqlite3.connect(os.path.join(self.dir.name, "MyVideos131.db"))
+        db.execute("INSERT INTO path (idPath, strPath, exclude) VALUES (9, '/clips/Not these/', 1)")
+        db.commit()
+        db.close()
+        folders = Folders(self.dir.name)
+        self.assertEqual(("none", "/clips/Not these/"), folders.about("/clips/Not these/"))
+        self.assertEqual(("ours", "/clips/Not these/"), folders.use_for("/clips/Not these/"))
+        self.assertEqual(("ours", "/clips/Not these/"), folders.about("/clips/Not these/"))
+        self.assertEqual(("local", "/clips/"), folders.about("/clips/"))
 
     def test_not_on_a_database_server(self):
         with self.assertRaises(Unavailable):
