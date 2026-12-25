@@ -218,6 +218,7 @@ zips: yt-dlp for YouTube Cast Receiver fetches them on the device.
 
 ## License
 
-The add-ons: Apache License 2.0; YouTube Cast Receiver and yt-dlp for YouTube Cast Receiver: MIT. kmsvnc: MIT
+The add-ons: Apache License 2.0; YouTube Cast Receiver, yt-dlp for YouTube Cast Receiver and Music Videos by File Name:
+MIT. kmsvnc: MIT
 (`service.kmsvnc/bin/LICENSE.kmsvnc`). Fetched on the device, not part of this repository: yt-dlp (Unlicense), Deno
 (MIT), QuickJS (MIT).
