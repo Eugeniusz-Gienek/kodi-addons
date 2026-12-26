@@ -704,7 +704,9 @@ class ServiceTest(unittest.TestCase):
         self.connect_and_cast(["dlrQFzLneY4"])
         self.assertTrue(wait_for(lambda: k.playing))
         self.service.player.onAVStarted()
-        self.assertTrue(wait_for(lambda: k.home.get("ytcast.video_id") == "dlrQFzLneY4"))
+        # All of it told: which video, its title, and at last whether it was saved before
+        self.assertTrue(wait_for(lambda: k.home.get("ytcast.video_id") == "dlrQFzLneY4"
+                                 and k.home.get("ytcast.saved") is not None))
 
     def queue(self):
         return json.loads(self.kodi.home.get("ytcast.save.queue") or '{"jobs": [], "done": []}')
