@@ -10,7 +10,12 @@ They're published as a Kodi repository: https://eugeniusz-gienek.github.io/kodi-
 3. Add-ons → Install from zip file → that source → `repository.eugeniusz-gienek-….zip`
 4. Add-ons → Install from repository → *Eugeniusz-Gienek's add-ons* → pick what you want.
 
-Updates then come in like for any other add-on.
+Updates then come in like for any other add-on. Kodi looks for them once a day; `kodi-send --action="UpdateAddonRepos"` on
+the box makes it look now.
+
+An add-on that was installed from a zip gets no updates, also once the repository is there: Kodi only looks where an add-on
+came from. Open it under *Add-ons → My add-ons*, choose *Versions* and pick the one from *Eugeniusz-Gienek's add-ons*;
+from then on it's updated.
 
 ## VNC Server (kmsvnc)
 
