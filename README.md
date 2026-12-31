@@ -3,6 +3,15 @@
 Kodi add-ons I make alongside [Kinopilot](https://github.com/Eugeniusz-Gienek/kinopilot), my remote for Kodi.
 They're published as a Kodi repository: https://eugeniusz-gienek.github.io/kodi-addons/
 
+## Installing the repository
+
+1. In Kodi: Settings → System → Add-ons → turn on *Unknown sources*.
+2. Settings → File manager → Add source → `https://eugeniusz-gienek.github.io/kodi-addons/`
+3. Add-ons → Install from zip file → that source → `repository.eugeniusz-gienek-….zip`
+4. Add-ons → Install from repository → *Eugeniusz-Gienek's add-ons* → pick what you want.
+
+Updates then come in like for any other add-on.
+
 ## VNC Server (kmsvnc)
 
 Shows Kodi's screen to VNC apps on your network, and takes their mouse and keyboard. It runs
@@ -259,15 +268,6 @@ first and then the waiting ones, and the last ten finished, newest first. Each h
 `video`, `audio`, `convert`, `repack`, `tagging`, `library`; with mvget, mvget's own words) and `percent` (-1 when
 that can't be told); a saved one `file`, `sure` (mvtag found it in MusicBrainz or AcoustID) and `in_library` (`false`
 when Kodi's scan didn't take it); a failed one `kind`; finished ones the TV's `message` and `at` (Unix time).
-
-## Installing the repository
-
-1. In Kodi: Settings → System → Add-ons → turn on *Unknown sources*.
-2. Settings → File manager → Add source → `https://eugeniusz-gienek.github.io/kodi-addons/`
-3. Add-ons → Install from zip file → that source → `repository.eugeniusz-gienek-….zip`
-4. Add-ons → Install from repository → *Eugeniusz-Gienek's add-ons* → pick what you want.
-
-Updates then come in like for any other add-on.
 
 ## Building
 
