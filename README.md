@@ -195,6 +195,28 @@ folder over sshfs. It then tells Kodi what it changed through Kodi's port 9090 o
 default for programs on the box itself; from elsewhere, Kodi's *Allow remote control from applications on other
 systems*), or with a `kodi.conf`, as the top of the script describes.
 
+**Links for the videos you have already:** the yt-dlp add-on can find a collection's videos on YouTube and store their
+links, over SSH on the box (here LibreELEC's paths):
+
+```
+cd /storage/.kodi/addons/script.module.ytcast.ytdlp/lib
+python3 -m ytcast_ytdlp.sound /path/to/the/videos                      # only looks
+python3 -m ytcast_ytdlp.sound /path/to/the/videos --apply --links
+```
+
+- a video is found by the address in its tags, or by a search for its artist and title. Then the two sounds are compared
+  in five places: only the same recording, in step from beginning to end, counts. So a live or karaoke version isn't
+  taken for the studio one, and a cover gets the link of that very cover, not of the original
+- the link becomes the clip's `<uniqueid type="youtube">` in its `.nfo` and in Kodi's library (for apps:
+  `VideoLibrary.GetMusicVideos` with the property `uniqueid` gives `{"youtube": "…"}`, the part after
+  `https://www.youtube.com/watch?v=`). Nothing else about the clip changes. Videos saved by the receiver have it anyway
+- stereo AAC or Opus below 90k, which some apps save, is replaced by YouTube's best sound of that very video when that
+  has a good deal more. The picture stays as it is to the byte, the old sound is kept in `.originals/sound` in that
+  folder, and `--undo` puts it back. YouTube's usual AAC (about 128k) isn't replaced by its Opus of about as much: it
+  has more highs, but long pure tones can sound worse in it
+- folders inside only with `--subfolders`. A big collection takes hours. It goes on when the terminal is closed, and
+  started again it goes on where it stopped (`--stop` stops it). When YouTube wants a break, it says so
+
 **With mvget**: *Save with: An mvget server* hands the link to an mvget server instead (its address, user and
 password in the settings): a small service that does the same on a stronger machine (converting with NVENC there),
 with mvtag. The receiver uses its API (`POST /api/add`, then `GET /api/jobs`, Basic auth and an `X-Mvget: 1`

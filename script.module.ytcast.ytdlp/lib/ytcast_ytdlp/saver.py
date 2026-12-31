@@ -667,6 +667,9 @@ class Saver(object):
             ET.SubElement(root, "year").text = date[:4]
         if clean(tags.get("purl")):
             ET.SubElement(root, "plot").text = clean(tags.get("purl"))
+            video = re.search(r"[?&]v=([\w-]{11})", tags["purl"])
+            if video:
+                ET.SubElement(root, "uniqueid", type="youtube", default="true").text = video.group(1)
         tmp = os.path.join(library, ".%s.ytcast-part" % os.path.basename(nfo))
         with open(tmp, "w", encoding="utf-8") as f:
             f.write('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n' +

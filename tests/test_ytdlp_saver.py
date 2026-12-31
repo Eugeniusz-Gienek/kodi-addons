@@ -14,7 +14,7 @@ import types
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "script.module.ytcast.ytdlp", "lib"))
-from ytcast_ytdlp import mvtag, saver  # noqa: E402
+from ytcast_ytdlp import mvtag, saver, sound  # noqa: E402
 
 FFMPEG = shutil.which("ffmpeg")
 HAVE_TOOLS = bool(FFMPEG and shutil.which("ffprobe"))
@@ -220,6 +220,16 @@ class SaverTest(unittest.TestCase):
         self.assertIn("<album>Dark Christmas</album>", nfo)
         self.assertIn("<year>2023</year>", nfo)
         self.assertIn("<genre>Symphonic Metal</genre>", nfo)
+        # Its link, for Kodi's library; put in later by sound.py, it's in the same place, so mvtag has nothing to change
+        line = '  <uniqueid type="youtube" default="true">dlrQFzLneY4</uniqueid>\n'
+        self.assertIn(line, nfo)
+        path = os.path.join(self.tmp, "x.nfo")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(nfo.replace(line, ""))
+        self.assertIs(sound.write_nfo_id(path, "dlrQFzLneY4"), True)
+        with open(path, encoding="utf-8") as f:
+            self.assertEqual(f.read(), nfo)
+        self.assertIs(sound.write_nfo_id(path, "dlrQFzLneY4"), False)
         self.assertTrue(any("url?resource=https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3DdlrQFzLneY4" in u
                             for u in fake_web_json.asked))  # MusicBrainz asked by the video's address first
         probe = saver.ffprobe("ffprobe", os.path.join(self.library, "TARJA - Dark Christmas.mkv"))
@@ -232,6 +242,18 @@ class SaverTest(unittest.TestCase):
         self.assertEqual(url, "https://www.youtube.com/watch?v=dlrQFzLneY4")
         self.assertEqual(options["format_sort"], ["hdr:sdr", "res:2160", "fps", "vcodec:vp9", "br"])
         self.assertIn("ba[format_id!*=drc]", options["format"])
+
+    def test_mvtag_keeps_the_link(self):
+        """A link that's only in the .nfo, not in the file's tags, is still there after mvtag wrote the .nfo anew"""
+        clip = {"probe": {"tags": {}}, "status": "tag", "credits": [], "nfo_text":
+                '<musicvideo><uniqueid type="youtube" default="true">dlrQFzLneY4</uniqueid></musicvideo>'}
+        plan = {"title": "Title", "home": ["Band"], "genres": [], "plot": ""}
+        line = '<uniqueid type="youtube" default="true">dlrQFzLneY4</uniqueid>'
+        self.assertIn(line, mvtag.build_nfo(clip, plan))
+        clip.update(nfo_text=None)
+        self.assertNotIn("uniqueid", mvtag.build_nfo(clip, plan))
+        clip["probe"]["tags"]["purl"] = "https://youtu.be/dlrQFzLneY4"
+        self.assertIn(line, mvtag.build_nfo(clip, plan))
 
     def test_save_not_taken_by_kodi(self):
         """Saved, but Kodi's scan doesn't take it (the folder isn't a music video source there): said so"""

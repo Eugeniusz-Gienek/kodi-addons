@@ -1,0 +1,812 @@
+# Copyright 2026 Eugeniusz-Gienek
+# Licensed under the MIT License, see LICENSE.txt
+"""The videos of a collection on YouTube: their links, and more sound for those that have very little
+
+  python3 -m ytcast_ytdlp.sound FOLDER                      only looks
+  python3 -m ytcast_ytdlp.sound FOLDER --apply --links      finds the videos on YouTube and stores their links
+  python3 -m ytcast_ytdlp.sound FOLDER --apply              gives those with very little sound YouTube's best one
+  python3 -m ytcast_ytdlp.sound FOLDER --undo               the old sound back
+
+(in the folder "lib" of this add-on; on LibreELEC /storage/.kodi/addons/script.module.ytcast.ytdlp/lib)
+
+The video on YouTube comes from the file's own tags (videos saved by YouTube Cast Receiver have its address), or from a
+search by artist and title. Names prove nothing, so the two sounds are compared in several places: only the same
+recording, in step from beginning to end, counts. The links go into the .nfo and Kodi's library, as the clip's unique id
+of the type "youtube".
+
+Very little sound is stereo AAC or Opus below 90k, which some apps save. YouTube's has to have a good deal more to be
+taken; the picture isn't touched, and the old sound stays in .originals/sound inside the folder. Its AAC of about 128k
+isn't replaced by its Opus of about as much: that has more highs, but long pure tones can sound worse in it. It goes on
+when the terminal is closed, and started again, where it stopped."""
+
+import argparse
+import array
+import hashlib
+import json
+import math
+import operator
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import unicodedata
+import xml.etree.ElementTree as ET
+
+from . import saver
+from .engine import Engine, EngineError
+
+ADDON = "script.module.ytcast.ytdlp"
+OLD_SOUNDS = os.path.join(".originals", "sound")
+LITTLE = 90  # kbit/s: below that, better sound is looked for
+MORE = 1.4  # times as much it has to be
+PLACES = (0.03, 0.25, 0.5, 0.75, 0.96)  # where the sounds are compared, of the whole
+AT_MOST = 1.0  # seconds one may start before the other
+ALIKE, ALIKE_MOSTLY = 0.88, 0.95  # how alike they have to be: in every place, and in the middle of them
+IN_STEP = 0.030  # seconds nobody notices
+PAUSE = 6  # seconds between videos, so YouTube doesn't mind
+VIDEO_ID = re.compile(r"(?:youtube\.com/(?:watch\?(?:.*&)?v=|shorts/|embed/|live/)|youtu\.be/)([\w-]{11})")
+ID_IN_NFO = re.compile(r'<uniqueid\b[^>]*\btype="youtube"[^>]*>\s*([\w-]{11})\s*</uniqueid>')
+ID_IN_NAME = re.compile(r"\[([\w-]{11})\]$")
+OFFLINE = re.compile(r"urlopen error|timed out|name resolution|connection (?:refused|reset)|unreachable|"
+                     r"Unable to (?:connect|download (?:API|web)\s?page)|TransportError", re.I)
+OFFLINE_ENOUGH = 3  # videos in a row that YouTube couldn't be reached for
+BUSY = re.compile(r"not a bot|try again later|too many requests|HTTP Error 429|rate.?limit", re.I)
+
+
+class Problem(Exception):
+    """Why this video keeps its sound"""
+
+
+class Stop(Exception):
+    """Why it makes no sense to go on now"""
+
+
+# ------------------------------------------------------------- the sound --
+
+class Sounds(object):
+    """What ffmpeg says about the sound of files"""
+
+    def __init__(self, ffmpeg, ffprobe):
+        self.ffmpeg, self.ffprobe = ffmpeg, ffprobe
+
+    def probe(self, path):
+        return saver.ffprobe(self.ffprobe, path)
+
+    def about(self, path):
+        """{codec, channels, rate (kbit/s), duration, tags, language, title, tracks}"""
+        info = self.probe(path)
+        tracks = [s for s in info.get("streams", []) if s.get("codec_type") == "audio"]
+        about = {"tracks": len(tracks), "duration": saver._f((info.get("format") or {}).get("duration")) or 0,
+                 "tags": {k.lower(): v for k, v in ((info.get("format") or {}).get("tags") or {}).items()},
+                 "pictures": sum(1 for s in info.get("streams", []) if s.get("codec_type") == "video")}
+        if tracks:
+            own = {k.lower(): v for k, v in (tracks[0].get("tags") or {}).items()}
+            about.update(codec=tracks[0].get("codec_name") or "?", channels=tracks[0].get("channels") or 0,
+                         language=own.get("language") or "", title=own.get("title") or "",
+                         rate=self._rate(path, about["duration"]))
+        return about
+
+    def _rate(self, path, duration):
+        """Matroska doesn't say, so the packets of a minute in the middle are counted"""
+        start = max(0.0, duration / 2 - 30)
+        r = subprocess.run([self.ffprobe, "-v", "error", "-select_streams", "a:0", "-read_intervals",
+                            "%.1f%%+60" % start, "-show_entries", "packet=size,pts_time", "-of", "csv=p=0", path],
+                           capture_output=True, text=True, errors="replace", timeout=300)
+        sizes, times = 0, []
+        for line in r.stdout.splitlines():
+            parts = [p for p in line.split(",") if p]
+            try:
+                at, size = float(parts[0]), int(parts[1])
+            except (IndexError, ValueError):
+                continue
+            times.append(at)
+            sizes += size
+        length = max(times) - min(times) if len(times) > 1 else 0
+        return sizes * 8 / 1000.0 / length if length else 0
+
+    def pcm(self, path, start, seconds, rate):
+        """The samples from start on, in mono; silence where there's no sound yet, so they count from start"""
+        r = subprocess.run([self.ffmpeg, "-hide_banner", "-nostdin", "-v", "error", "-ss", "%.3f" % start, "-t",
+                            "%.3f" % seconds, "-i", path, "-filter_complex",
+                            "[0:a:0]aresample=%d:async=1:first_pts=0[o]" % rate, "-map", "[o]", "-ac", "1", "-ar", str(rate),
+                            "-f", "s16le", "-"], capture_output=True, timeout=300)
+        if r.returncode != 0:
+            raise Problem("ffmpeg can't read the sound: %s" % r.stderr.decode("utf-8", "replace").strip()[-200:])
+        samples = array.array("h")
+        samples.frombytes(r.stdout[:len(r.stdout) // 2 * 2])
+        return samples
+
+    def compare(self, one, other, duration):
+        """Whether other is the same recording as one, from beginning to end.
+        Returns (how alike, by how many seconds other has to come later), or raises Problem"""
+        starts, curves = [], []
+        for place in PLACES:
+            start = min(max(place * duration, AT_MOST + 0.1), duration - AT_MOST - 4.2)
+            if start < AT_MOST:
+                raise Problem("too short to compare")
+            a = self.pcm(one, start, 4, 1000)
+            if len(a) < 3500 or loudness(a) < 30:
+                continue  # a quiet place says nothing
+            curves.append(fits(a, self.pcm(other, start - AT_MOST, 4 + 2 * AT_MOST, 1000)))
+            starts.append(start)
+        if len(starts) < 3:
+            raise Problem("too quiet to compare")
+        # The one place that fits all of them best: music repeats itself, so a single one may fit a beat later as well
+        together = [sum(c) for c in zip(*curves)]
+        at = max(range(len(together)), key=together.__getitem__) if together else 0
+        found = []
+        for start in starts:
+            # Found by the lows; how alike they are is judged with the voices, too
+            a = self.pcm(one, start, 4, 6000)
+            b = self.pcm(other, start - AT_MOST, 4 + 2 * AT_MOST, 6000)
+            around, first = int(IN_STEP * 6000), at * 6
+            low = max(0, first - around)
+            curve = fits(a, b, low, first + around)
+            alike = max(curve) if curve else 0
+            if alike < ALIKE:
+                cut = all(max(c or [0]) > 0.8 for c in curves)
+                raise Problem("the same recording, but not in step (cut differently)" if cut else "not the same recording")
+            found.append((alike, AT_MOST - (low + curve.index(alike)) / 6000.0))
+        alike = sorted(a for a, _ in found)[len(found) // 2]
+        if alike < ALIKE_MOSTLY:
+            raise Problem("not the same recording")
+        return alike, sorted(s for _, s in found)[len(found) // 2]
+
+    def picture(self, path):
+        """A sum over the size and time of every packet of the picture, subtitles and attachments aside"""
+        r = subprocess.run([self.ffprobe, "-v", "error", "-select_streams", "v:0", "-show_entries",
+                            "packet=pts_time,size", "-of", "csv=p=0", path], capture_output=True, timeout=600)
+        if r.returncode != 0 or not r.stdout:
+            raise Problem("ffprobe can't read the picture")
+        return hashlib.sha256(r.stdout).hexdigest()
+
+    def run(self, args):
+        r = subprocess.run([self.ffmpeg, "-hide_banner", "-nostdin", "-y", "-v", "error"] + args,
+                           capture_output=True, text=True, errors="replace")
+        if r.returncode != 0:
+            raise Problem("ffmpeg: %s" % r.stderr.strip()[-300:])
+
+    def replace(self, video, sound, out, shift, about, tags=None):
+        """video with this sound instead of its own, everything else as it is"""
+        later = ["-itsoffset", "%.3f" % shift] if shift > IN_STEP else ["-ss", "%.3f" % -shift] if shift < -IN_STEP else []
+        args = ["-i", video] + later + ["-i", sound, "-map", "0:v", "-map", "1:a:0", "-map", "0:s?", "-map", "0:t?",
+                                        "-c", "copy", "-map_metadata", "0", "-map_chapters", "0"]
+        for key in ("language", "title"):
+            args += ["-metadata:s:a:0", "%s=%s" % (key, about.get(key) or "")]
+        for key, value in (tags or {}).items():
+            args += ["-metadata", "%s=%s" % (key, value)]
+        # Without copypriorss, a packet from before the start would come along, and move the picture to make room for it
+        self.run(args + ["-copypriorss:a", "0", "-disposition:a:0", "default", "-max_muxing_queue_size", "4096", "-f",
+                         "webm" if video.lower().endswith(".webm") else "matroska", out])
+
+
+def loudness(samples):
+    return math.sqrt(sum(map(operator.mul, samples, samples)) / float(len(samples)))
+
+
+def fits(a, b, first=0, last=None):
+    """How alike a and the part of b from there on are (0..1), for every place in b from first to last"""
+    n, found = len(a), []
+    own = float(sum(map(operator.mul, a, a)))
+    last = len(b) - n if last is None else min(last, len(b) - n)
+    if last < first:
+        return found
+    energy = sum(map(operator.mul, b[first:first + n], b[first:first + n]))
+    for at in range(first, last + 1):
+        together = own * energy
+        found.append(max(0.0, sum(map(operator.mul, a, b[at:at + n])) / math.sqrt(together)) if together > 0 else 0.0)
+        if at < last:
+            energy += b[at + n] * b[at + n] - b[at] * b[at]
+    return found
+
+
+def poor(about):
+    """Whether better sound is worth looking for"""
+    return bool(about["tracks"] == 1 and 0 < about["channels"] <= 2 and about["codec"] in ("aac", "opus")
+                and 0 < about["rate"] < LITTLE)
+
+
+def sound_name(codec, rate):
+    names = {"aac": "AAC", "opus": "Opus", "ac3": "AC-3", "eac3": "E-AC-3", "dts": "DTS", "flac": "FLAC", "mp3": "MP3",
+             "vorbis": "Vorbis"}
+    return "%s %dk" % (names.get(codec, codec), round(rate)) if rate else names.get(codec, codec)
+
+
+# --------------------------------------------------------------- YouTube --
+
+def names_of(path, tags):
+    """What to search for, the most telling first"""
+    found = []
+    stem = os.path.splitext(os.path.basename(path))[0]
+    try:
+        raw = open(os.path.splitext(path)[0] + ".nfo", encoding="utf-8", errors="replace").read()
+        root = ET.fromstring(raw[raw.index("<"):])
+        artist, title = root.findtext("artist") or "", root.findtext("title") or ""
+        if title.strip():
+            found.append("%s %s" % (artist.strip(), title.strip()))
+        other = re.search(r'"alt_title": ("(?:[^"\\]|\\.)*")', raw)
+        if other:
+            found.append("%s %s" % (artist.strip(), json.loads(other.group(1))))
+    except (OSError, ValueError, ET.ParseError):
+        pass
+    found.append(ID_IN_NAME.sub("", stem).strip())
+    if tags.get("title"):
+        found.append("%s %s" % (tags.get("artist") or "", tags["title"]))
+    seen, wanted = set(), []
+    for name in found:
+        name = re.sub(r"\s+", " ", re.sub(r"[-_/|()\[\]]+", " ", name)).strip()
+        if name and name.lower() not in seen:
+            seen.add(name.lower())
+            wanted.append(name)
+    return wanted
+
+
+def artists_of(path, tags):
+    """Whose video it is, as far as the file and its .nfo say; for a cover that's who plays it, not who wrote it"""
+    found = [tags.get("artist") or ""]
+    try:
+        raw = open(os.path.splitext(path)[0] + ".nfo", encoding="utf-8", errors="replace").read()
+        found += [a.text or "" for a in ET.fromstring(raw[raw.index("<"):]).findall("artist")]
+    except (OSError, ValueError, ET.ParseError):
+        pass
+    stem = os.path.splitext(os.path.basename(path))[0]
+    if " - " in stem:
+        found.append(stem.split(" - ")[0])
+    return {plain(a) for a in found if len(plain(a)) > 1}
+
+
+def plain(name):
+    """Only its letters and digits, without accents: BAND, Band and Bänd are the same"""
+    return "".join(c for c in unicodedata.normalize("NFKD", name).casefold() if c.isalnum())
+
+
+def tagged_id(tags):
+    """The video on YouTube a file's tags name, or None"""
+    found = VIDEO_ID.search(" ".join(str(tags.get(k) or "") for k in ("purl", "comment", "url")))
+    return found.group(1) if found else None
+
+
+def nfo_id(path):
+    """The one its .nfo names, or None"""
+    try:
+        with open(os.path.splitext(path)[0] + ".nfo", encoding="utf-8", errors="replace") as f:
+            found = ID_IN_NFO.search(f.read())
+        return found.group(1) if found else None
+    except OSError:
+        return None
+
+
+def write_nfo_id(path, video_id):
+    """Puts it into the .nfo, where mvtag writes it, too, and leaves the rest as it is. True when that changed it; a
+    video without one doesn't get one"""
+    nfo = os.path.splitext(path)[0] + ".nfo"
+    line = '<uniqueid type="youtube" default="true">%s</uniqueid>' % video_id
+    try:
+        with open(nfo, encoding="utf-8", newline="") as f:
+            text = f.read()
+    except (OSError, UnicodeDecodeError):
+        return False
+    if "</musicvideo>" not in text or (ID_IN_NFO.search(text) or [None, None])[1] == video_id:
+        return False
+    if ID_IN_NFO.search(text):
+        new = ID_IN_NFO.sub(line, text, count=1)
+    else:
+        if "<uniqueid" in text:
+            line = line.replace(' default="true"', "")
+        at = re.search(r"[ \t]*<!--\s*mvtag\s|[ \t]*</musicvideo>", text).start()
+        new = text[:at] + "  " + line + ("\r\n" if "\r\n" in text else "\n") + text[at:]
+    tmp = os.path.join(os.path.dirname(nfo), ".%s.ytcast-part" % os.path.basename(nfo))
+    with open(tmp, "w", encoding="utf-8", newline="") as f:
+        f.write(new)
+    shutil.copymode(nfo, tmp)
+    os.replace(tmp, nfo)
+    return True
+
+
+class YouTube(object):
+    def __init__(self, engine, ffmpeg):
+        self.engine, self.ffmpeg = engine, ffmpeg
+
+    def _ask(self, options, what, download=False, info=None):
+        try:
+            with self.engine.using_ytdlp() as module:
+                with module.YoutubeDL(self.engine.options(retries=5, ffmpeg_location=os.path.dirname(self.ffmpeg),
+                                                          **options)) as ydl:
+                    if info is not None:
+                        return ydl.process_ie_result(info, download=download)
+                    return ydl.extract_info(what, download=download)
+        except EngineError:
+            raise
+        except Exception as e:
+            message = str(e).replace("ERROR: ", "").split("\n")[0][:200]
+            if BUSY.search(message):
+                raise Stop("YouTube wants a break: %s" % message)
+            raise Problem("YouTube: %s" % message)
+
+    def search(self, name, duration, artists=()):
+        """The ids of videos of this length: from the artist's own channel first, then those naming the artist, then
+        the others, each as YouTube sorts them. So a cover isn't lost behind the original and more famous covers"""
+        found = self._ask({"extract_flat": True, "skip_download": True}, "ytsearch15:" + name)
+        fitting = [e for e in (found or {}).get("entries") or []
+                   if e and e.get("id") and abs((e.get("duration") or 0) - duration) <= 2.5]
+
+        def far(entry):
+            channel = plain(entry.get("channel") or entry.get("uploader") or "")
+            title = plain(entry.get("title") or "")
+            return 0 if any(a in channel for a in artists) else 1 if any(a in title for a in artists) else 2
+
+        return [e["id"] for e in sorted(fitting, key=far)]
+
+    def sound(self, video_id, folder):
+        """The file with its best sound"""
+        url = "https://www.youtube.com/watch?v=" + video_id
+        options = {"format": "ba[format_id!*=drc][audio_channels<=?2]/ba[format_id!*=drc]/ba", "format_sort": ["br"], "outtmpl": {"default": os.path.join(folder, video_id + ".%(ext)s")},
+                   "overwrites": True}
+        info = self._ask(options, url)
+        self._ask(options, url, download=True, info=info)
+        for name in os.listdir(folder):
+            if name.startswith(video_id + ".") and not name.endswith((".part", ".ytdl")):
+                return os.path.join(folder, name)
+        raise Problem("YouTube: nothing came")
+
+
+# ------------------------------------------------------------ the folder --
+
+class Better(object):
+    def __init__(self, folder, data, sounds, youtube, say, subfolders=False, match="", skip="", pause=None):
+        self.folder, self.data, self.sounds, self.youtube, self.say = folder, data, sounds, youtube, say
+        self.subfolders, self.match, self.skip = subfolders, match.lower(), skip.lower()
+        self.pause = PAUSE if pause is None else pause
+        self.notes_file = os.path.join(data, "sound-%s.json" % hashlib.sha256(folder.encode()).hexdigest()[:12])
+        try:
+            with open(self.notes_file, encoding="utf-8") as f:
+                self.notes = json.load(f)
+        except (OSError, ValueError):
+            self.notes = {}
+
+    def note(self, name, **what):
+        self.notes[name] = dict(self.notes.get(name) or {}, **what)
+        with open(self.notes_file + ".tmp", "w", encoding="utf-8") as f:
+            json.dump(self.notes, f, indent=1)
+        os.replace(self.notes_file + ".tmp", self.notes_file)
+
+    def files(self):
+        found = []
+        for where, folders, names in os.walk(self.folder):
+            folders[:] = sorted(d for d in folders if not d.startswith(".")) if self.subfolders else []
+            for name in sorted(names):
+                rel = os.path.relpath(os.path.join(where, name), self.folder)
+                if os.path.splitext(name)[1].lower() in saver.VIDEO_EXTS and not name.startswith(".") \
+                        and self.match in rel.lower() and not (self.skip and self.skip in rel.lower()):
+                    found.append(rel)
+        return found
+
+    def look(self, progress=None):
+        """{name: about}, from the notes where the file hasn't changed since"""
+        about = {}
+        names = self.files()
+        for i, name in enumerate(names):
+            if progress:
+                progress(i + 1, len(names))
+            st = os.stat(os.path.join(self.folder, name))
+            stamp, known = [st.st_size, int(st.st_mtime)], self.notes.get(name) or {}
+            if known.get("stamp") != stamp:
+                try:
+                    a = self.sounds.about(os.path.join(self.folder, name))
+                except (saver.SaveError, subprocess.SubprocessError, ValueError) as e:
+                    a = {"tracks": 0, "error": str(e)}
+                known = dict({"stamp": stamp, "about": a}, **{k: known[k] for k in ("back", "id") if known.get(k)})
+                self.notes[name] = known
+                if i % 25 == 0:
+                    self.note(name)
+            about[name] = known["about"]
+        if names:
+            self.note(names[-1])
+        return about
+
+    def report(self, about):
+        """What there is; returns the names worth a look on YouTube, settled ones left out"""
+        kinds, wanted, other = {}, [], []
+        for name, a in about.items():
+            if not a.get("tracks"):
+                kind = "without sound, or unreadable"
+            else:
+                kind = "%s%s" % (sound_name(a["codec"], 0), "" if a["channels"] <= 2 else " %d channels" % a["channels"])
+                if a["codec"] in ("aac", "opus") and a["channels"] <= 2:
+                    kind += " below %dk" % LITTLE if a["rate"] < LITTLE else " from %dk" % LITTLE
+            kinds[kind] = kinds.get(kind, 0) + 1
+            if a.get("tracks") and poor(a):
+                (wanted if os.path.splitext(name)[1].lower() in (".mkv", ".webm") else other).append(name)
+        self.say("%d videos in %s" % (len(about), self.folder))
+        for kind, n in sorted(kinds.items(), key=lambda x: -x[1]):
+            self.say("  %4d  %s" % (n, kind))
+        settled = [n for n in wanted if {"kept", "back"} & set(self.notes.get(n) or {})]
+        wanted = [n for n in wanted if n not in settled]
+        self.say("%d have very little sound%s." % (
+            len(wanted) + len(settled), "; %d of them were looked at before and stay as they are (--again: once more)"
+            % len(settled) if settled else ""))
+        if other:
+            self.say("%d more would, but aren't MKV files; mvtag --apply makes them so, then they can be done here."
+                     % len(other))
+        return wanted
+
+    # --- one video
+
+    def improve(self, name):
+        """Returns what happened, or raises Problem (it stays as it is) or Stop"""
+        path = os.path.join(self.folder, name)
+        about = self.sounds.about(path)
+        if not poor(about):
+            raise Problem("its sound is fine")
+        st = os.stat(path)
+        if shutil.disk_usage(self.folder).free < st.st_size + (200 << 20):
+            raise Stop("not enough room in %s for a copy of the video (%s)" % (self.folder, saver.human(st.st_size)))
+        work = tempfile.mkdtemp(prefix="ytcast-sound-")
+        try:
+            video_id, sound, alike, shift = self._find(name, path, about, work)
+            self.note(name, id=video_id)
+            new = self.sounds.about(sound)
+            if new["rate"] < MORE * about["rate"]:
+                raise Problem("YouTube has no more than %s, either" % sound_name(new["codec"], new["rate"]))
+            out = os.path.join(os.path.dirname(path), ".%s.ytcast-part" % os.path.basename(path))
+            try:
+                tags = {} if tagged_id(about["tags"]) else {"PURL": "https://www.youtube.com/watch?v=" + video_id}
+                self.sounds.replace(path, sound, out, shift, about, tags)
+                self._check(path, out, about)
+                self._keep_old(name, path)
+                shutil.copystat(path, out)
+                os.replace(out, path)
+            finally:
+                if os.path.exists(out):
+                    os.remove(out)
+            self.note(name, done=True, id=video_id, before=sound_name(about["codec"], about["rate"]),
+                      after=sound_name(new["codec"], new["rate"]))
+            return "%s -> %s (%s)" % (sound_name(about["codec"], about["rate"]), sound_name(new["codec"], new["rate"]),
+                                      video_id)
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+
+    def _find(self, name, path, about, work):
+        """The same video on YouTube: (id, its sound, how alike, how much later it has to come)"""
+        known = [i for i in (self.link(name, about),) if i]
+        known += ID_IN_NAME.findall(os.path.splitext(os.path.basename(name))[0])
+        tried, why = [], None
+
+        def attempt(ids):
+            nonlocal why
+            for video_id in ids:
+                if video_id in tried or len(tried) >= 5:
+                    continue
+                tried.append(video_id)
+                sound = None
+                try:
+                    sound = self.youtube.sound(video_id, work)
+                    return (video_id, sound) + self.sounds.compare(path, sound, about["duration"])
+                except Problem as e:
+                    if sound:
+                        os.remove(sound)
+                    if why is None or str(why).startswith(("not the same", "YouTube:")):
+                        why = e
+            return None
+
+        found = attempt(known[:1])
+        if not found:
+            for words in names_of(path, about["tags"])[:2]:
+                found = attempt(self.youtube.search(words, about["duration"], artists_of(path, about["tags"])))
+                if found:
+                    break
+        if not found:
+            raise Problem(str(why) if tried and why else "not found on YouTube")
+        return found
+
+    # --- the links
+
+    def link(self, name, about):
+        """The id of its video on YouTube, where it's known already"""
+        return tagged_id(about.get("tags") or {}) or nfo_id(os.path.join(self.folder, name)) \
+            or (self.notes.get(name) or {}).get("id")
+
+    def find_link(self, name):
+        """Only finds its video, the sound stays"""
+        path = os.path.join(self.folder, name)
+        about = self.sounds.about(path)
+        if not about["tracks"]:
+            raise Problem("it has no sound to compare")
+        work = tempfile.mkdtemp(prefix="ytcast-sound-")
+        try:
+            video_id = self._find(name, path, about, work)[0]
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+        self.note(name, id=video_id)
+        return "found: https://www.youtube.com/watch?v=" + video_id
+
+    def share_links(self, about, kodi):
+        """Every link that's known into the .nfo and into Kodi's library, where it isn't yet"""
+        links = {n: self.link(n, a) for n, a in about.items()}
+        links = {n: i for n, i in links.items() if i}
+        if not links:
+            return
+        written = sum(write_nfo_id(os.path.join(self.folder, n), i) for n, i in links.items())
+        said = "Links to YouTube: %d known, %d of them newly in the .nfo" % (len(links), written)
+        if not kodi:
+            self.say(said + ". Kodi doesn't answer on this machine; start it and run the same command again, then it gets "
+                            "them, too.")
+            return
+        try:
+            told, missing = tell_kodi(kodi, self.folder, links)
+        except Exception as e:  # mvtag's KodiError; the links are safe in the .nfo
+            self.say("%s. Kodi didn't take them (%s); the same command later tries again." % (said, e))
+            return
+        self.say("%s, %d newly in Kodi's library.%s" % (said, told, " %d aren't in the library yet; Kodi gets the link from "
+                 "the .nfo when it adds them." % missing if missing else ""))
+
+    def _check(self, path, out, about):
+        """The picture is the same to the byte, and the new sound is in step with the old one"""
+        if self.sounds.picture(path) != self.sounds.picture(out):
+            raise Problem("the picture would have changed; left alone")
+        after = self.sounds.about(out)
+        if after["tracks"] != 1 or after["pictures"] != about["pictures"]:
+            raise Problem("something would have got lost; left alone")
+        _, shift = self.sounds.compare(path, out, about["duration"])
+        if abs(shift) > 0.05:
+            raise Problem("the sound would have been %d ms off; left alone" % (shift * 1000))
+
+    def _keep_old(self, name, path):
+        old = os.path.join(self.folder, OLD_SOUNDS, os.path.splitext(name)[0] + ".mka")
+        if os.path.exists(old):
+            return  # the first one is the original
+        os.makedirs(os.path.dirname(old), exist_ok=True)
+        self.sounds.run(["-i", path, "-map", "0:a:0", "-c", "copy", "-f", "matroska", old + ".part"])
+        os.replace(old + ".part", old)
+
+    # --- all of them
+
+    def apply(self, names, limit=0, what=None, mark="kept"):
+        """what: improve, or find_link; mark: how those are noted that it needn't be tried with again"""
+        what = what or self.improve
+        done = kept = offline = 0
+        started = time.time()
+        for i, name in enumerate(names):
+            if limit and done >= limit:
+                break
+            left = (time.time() - started) / i * (len(names) - i) if i > 4 and not limit else 0
+            head = "[%d/%d%s] %s: " % (i + 1, len(names), ", about %s left" % clock(left) if left > 60 else "", name)
+            try:
+                self.say(head + what(name))
+                done += 1
+                offline = 0
+            except Problem as e:
+                offline = offline + 1 if str(e).startswith("YouTube:") and OFFLINE.search(str(e)) else 0
+                kept += 1
+                if str(e).startswith("YouTube:") or str(e).startswith("ffmpeg"):
+                    self.say(head + "%s; next time again" % e)
+                    if offline >= OFFLINE_ENOUGH:
+                        raise Stop("YouTube can't be reached from here; check this machine's connection")
+                else:
+                    self.note(name, **{mark: str(e)})
+                    self.say(head + ("stays as it is, %s" if mark == "kept" else "no link, %s") % e)
+            if i + 1 < len(names) and not (limit and done >= limit):
+                time.sleep(self.pause)
+        return done, kept
+
+    def undo(self):
+        """The old sound back into every video it was taken from"""
+        back = 0
+        for name in self.files():
+            old = os.path.join(self.folder, OLD_SOUNDS, os.path.splitext(name)[0] + ".mka")
+            path = os.path.join(self.folder, name)
+            if not os.path.exists(old):
+                continue
+            out = os.path.join(os.path.dirname(path), ".%s.ytcast-part" % os.path.basename(path))
+            try:
+                about = self.sounds.about(path)
+                self.sounds.replace(path, old, out, 0, about)
+                self._check(path, out, about)
+                shutil.copystat(path, out)
+                os.replace(out, path)
+                os.remove(old)
+                self.notes.pop(name, None)
+                self.note(name, back=True)
+                self.say("%s: the old sound is back" % name)
+                back += 1
+            except (Problem, saver.SaveError) as e:
+                self.say("%s: %s" % (name, e))
+            finally:
+                if os.path.exists(out):
+                    os.remove(out)
+        return back
+
+
+def tell_kodi(kodi, folder, links):
+    """The links ({name: id}) into Kodi's library: (how many it didn't have, how many videos it doesn't know)"""
+    norm = lambda s: unicodedata.normalize("NFC", s.replace("\\", "/"))
+    known = {}
+    for mv in (kodi.call("VideoLibrary.GetMusicVideos", {"properties": ["file", "uniqueid"]}, timeout=180) or {}
+               ).get("musicvideos") or []:
+        known.setdefault(norm(mv.get("file") or "").rsplit("/", 1)[-1], []).append(mv)
+    told = missing = 0
+    for name, video_id in links.items():
+        path, found = os.path.join(folder, name), []
+        for mv in known.get(norm(os.path.basename(name)), []):
+            try:  # the folder may have two names (LibreELEC's /media and /var/media)
+                same = os.path.samefile(mv["file"], path)
+            except OSError:  # Kodi has it from the network, or it isn't on this machine
+                same = norm(mv["file"]).endswith("/" + norm(os.path.join(os.path.basename(folder), name)))
+            if same:
+                found.append(mv)
+        missing += not found
+        for mv in found:
+            if (mv.get("uniqueid") or {}).get("youtube") != video_id:
+                kodi.call("VideoLibrary.SetMusicVideoDetails", {"musicvideoid": mv["musicvideoid"],
+                                                                "uniqueid": {"youtube": video_id}})
+                told += 1
+    return told, missing
+
+
+def clock(seconds):
+    minutes = int(round(seconds / 60.0))
+    return "%d h %02d min" % divmod(minutes, 60) if minutes >= 60 else "%d min" % minutes
+
+
+# --------------------------------------------------------------- started --
+
+def find_kodi(folder):
+    """Kodi on this machine (its port 9090, no password), or None"""
+    from . import mvtag
+    return mvtag.find_kodi_tcp(folder)
+
+
+def kodi_home():
+    """The .kodi this add-on is installed in, or None"""
+    here = os.path.abspath(__file__)
+    home = here.split(os.sep + "addons" + os.sep + ADDON + os.sep)[0]
+    return home if home != here else None
+
+
+class Alone(object):
+    """Only one at a time: two would get in each other's way"""
+
+    def __init__(self, path):
+        self.path = path
+
+    def running(self):
+        try:
+            pid = int(open(self.path).read())
+            with open("/proc/%d/cmdline" % pid, "rb") as f:
+                return pid if b"ytcast_ytdlp" in f.read() else None
+        except (OSError, ValueError):
+            return None
+
+    def __enter__(self):
+        with open(self.path, "w") as f:
+            f.write(str(os.getpid()))
+
+    def __exit__(self, *args):
+        try:
+            os.remove(self.path)
+        except OSError:
+            pass
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="python3 -m ytcast_ytdlp.sound", formatter_class=argparse.RawDescriptionHelpFormatter,
+                                description=__doc__)
+    p.add_argument("folder", help="the folder with the videos")
+    p.add_argument("--apply", action="store_true", help="do it (without it: only look)")
+    p.add_argument("--limit", type=int, default=0, metavar="N", help="stop after N replaced")
+    p.add_argument("--match", default="", metavar="TEXT", help="only videos with this in their name")
+    p.add_argument("--skip", default="", metavar="TEXT", help="none with this in their name")
+    p.add_argument("--subfolders", action="store_true", help="the folders inside, too")
+    p.add_argument("--links", action="store_true", help="with --apply: find all the videos on YouTube, to store "
+                                                        "their links (their files stay as they are)")
+    p.add_argument("--list", action="store_true", help="name the videos with very little sound")
+    p.add_argument("--again", action="store_true", help="also those nothing better was found for, or that got their old sound back")
+    p.add_argument("--undo", action="store_true", help="put the old sound back (with --match: only there)")
+    p.add_argument("--stop", action="store_true", help="stop the one that's running")
+    p.add_argument("--data", help=argparse.SUPPRESS)
+    args = p.parse_args(argv)
+
+    home = kodi_home()
+    data = args.data or (os.path.join(home, "userdata", "addon_data", ADDON) if home
+                         else os.path.join(os.path.expanduser("~"), ".cache", "ytcast-sound"))
+    os.makedirs(data, exist_ok=True)
+    log = os.path.join(data, "sound.log")
+
+    def say(message):
+        with open(log, "a", encoding="utf-8", errors="replace") as f:
+            f.write("%s %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), message))
+        try:
+            print(message, flush=True)
+        except OSError:
+            pass  # the terminal is gone; the log goes on
+
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(errors="replace")
+    alone = Alone(os.path.join(data, "sound.pid"))
+    busy = alone.running()
+    if args.stop:
+        if busy:
+            os.kill(busy, signal.SIGTERM)
+        print("Stopped. The same command goes on from there." if busy else "Nothing is running.")
+        return 0
+    if busy:
+        print("It's running already. How far it is: tail -f %s\nTo stop it: the same command with --stop" % log)
+        return 1
+    folder = os.path.abspath(args.folder)
+    if not os.path.isdir(folder):
+        print("There's no folder %s" % folder)
+        return 2
+    tools = saver.find_tools([os.path.join(home, "addons", "tools.ffmpeg-tools", "bin")] if home else [])
+    if not tools:
+        print("This needs ffmpeg and ffprobe. On LibreELEC: Kodi > Add-ons > Install from repository > LibreELEC "
+              "Add-ons > Program add-ons > FFmpeg Tools. Elsewhere: your system's ffmpeg package.")
+        return 2
+
+    sounds = Sounds(*tools)
+    engine = Engine(data, log=lambda m: say("  " + m))
+    better = Better(folder, data, sounds, YouTube(engine, tools[0]), say, args.subfolders, args.match, args.skip)
+    with alone:
+        if args.undo:
+            say("%d put back." % better.undo())
+            return 0
+        if args.again:
+            for known in better.notes.values():
+                for key in ("kept", "back", "nolink"):
+                    known.pop(key, None)
+
+        def progress(i, n):
+            if sys.stdout.isatty():
+                print("\rlooking at %d of %d ..." % (i, n), end="" if i < n else "\r" + " " * 40 + "\r", flush=True)
+
+        about = better.look(progress)
+        wanted = better.report(about)
+        others = [n for n in about if n not in wanted and not better.link(n, about[n])]
+        unsought = [n for n in others if not {"kept", "nolink"} & set(better.notes.get(n) or {})]
+        say("Links to YouTube: %d known%s." % (
+            len(about) - len([n for n in about if not better.link(n, about[n])]),
+            "; --apply --links looks for the others (%d)" % len(unsought) if unsought and not args.links else ""))
+        if args.list:
+            for name in wanted:
+                a = better.notes[name]["about"]
+                say("  %-9s %s" % (sound_name(a["codec"], a["rate"]), name))
+        if not args.apply:
+            print("\nNothing was changed. The same command with --apply does what's possible here, --apply --links looks for "
+                  "the links, too.")
+            return 0
+
+        def stop(*_):
+            raise KeyboardInterrupt
+
+        signal.signal(signal.SIGTERM, stop)
+        if hasattr(signal, "SIGHUP"):
+            signal.signal(signal.SIGHUP, signal.SIG_IGN)
+        try:
+            os.nice(10)  # Kodi comes first
+            if not engine.ready():
+                engine.prepare()
+        except EngineError as e:
+            say("yt-dlp isn't ready: %s" % e)
+            return 2
+        code = 0
+        try:
+            done, kept = better.apply(wanted, args.limit)
+            say("%d have more sound now, %d stayed as they were.%s" % (done, kept, " The old sound is in %s; --undo puts it "
+                "back." % os.path.join(folder, OLD_SOUNDS) if done else ""))
+            if args.links:
+                done, kept = better.apply(unsought, args.limit, better.find_link, "nolink")
+                say("%d more links found, %d not." % (done, kept))
+        except KeyboardInterrupt:
+            say("Stopped. The same command goes on from here.")
+        except Stop as e:
+            say("Stopped: %s. The same command, later, goes on from here." % e)
+            code = 3
+        better.share_links(better.look(), find_kodi(args.folder))
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main())

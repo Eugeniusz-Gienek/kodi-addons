@@ -1,0 +1,432 @@
+# Copyright 2026 Eugeniusz-Gienek
+# Licensed under the MIT License, see LICENSE.txt
+"""Finding the videos of a collection on YouTube: real ffmpeg, and a YouTube (a fake) with several videos to search"""
+
+import array
+import contextlib
+import io
+import json
+import math
+import os
+import random
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import types
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "script.module.ytcast.ytdlp", "lib"))
+from ytcast_ytdlp import saver, sound  # noqa: E402
+
+TOOLS = saver.find_tools()
+RATE, SECONDS = 48000, 40
+
+
+def song(seed, voice=True, seconds=SECONDS):
+    """Something like music: chords, a voice and cymbals that reach up to 20 kHz; another seed is another song, without
+    the voice it's the karaoke version"""
+    chance = random.Random(seed)
+    notes = [[chance.choice((55, 65.4, 73.4, 82.4, 98, 110)) * chance.choice((1, 1.5, 2)) for _ in range(3)]
+             for _ in range(seconds * 2)]
+    sung = [chance.uniform(180, 420) for _ in range(seconds * 3)]
+    out = array.array("h")
+    noise = random.Random(1)
+    p = [0.0] * 4
+    for i in range(seconds * RATE):
+        chord = notes[i * 2 // RATE]
+        t = (i % (RATE // 2)) / (RATE / 2.0)
+        v = 0.0
+        for k in range(3):
+            p[k] += chord[k] / RATE
+            v += math.sin(2 * math.pi * p[k]) * (1 - t) * 0.16
+        if voice:
+            p[3] += sung[i * 3 // RATE] / RATE
+            v += (math.sin(2 * math.pi * p[3]) + 0.4 * math.sin(6 * math.pi * p[3])) * 0.2
+        hit = (i % (RATE // 4)) / (RATE / 4.0)
+        v += noise.uniform(-1, 1) * 0.25 * math.exp(-hit * 6)
+        out.append(int(max(-1, min(1, v)) * 30000))
+    return out
+
+
+def ff(*args, **kw):
+    subprocess.run([TOOLS[0], "-v", "error", "-y"] + list(args), check=True, **kw)
+
+
+class FakeYouTube(object):
+    """What sound.py uses of yt-dlp. videos: {id: dict(file=, codec=, abr=, duration=, about=)}"""
+    videos, found, asked, fail = {}, [], [], None
+
+    def __init__(self, options):
+        self.options = options
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def extract_info(self, what, download=False):
+        FakeYouTube.asked.append(what)
+        if self.fail:
+            raise RuntimeError(self.fail)
+        if what.startswith("ytsearch"):
+            return {"entries": [dict({"id": i, "duration": self.videos[i]["duration"]}, **self.videos[i].get("about", {}))
+                                for i in self.found]}
+        video = self.videos.get(what.split("=")[1])
+        if not video:
+            raise RuntimeError("ERROR: Video unavailable")
+        return {"id": what.split("=")[1], "acodec": video["codec"], "abr": video["abr"]}
+
+    def process_ie_result(self, info, download=False):
+        path = self.options["outtmpl"]["default"].replace("%(ext)s", "webm")
+        shutil.copyfile(self.videos[info["id"]]["file"], path)
+        return info
+
+
+class FakeEngine(object):
+    @contextlib.contextmanager
+    def using_ytdlp(self):
+        yield types.SimpleNamespace(YoutubeDL=FakeYouTube)
+
+    def options(self, **more):
+        return more
+
+
+class FakeKodi(object):
+    """Kodi's library: {file: unique ids}"""
+
+    def __init__(self, files):
+        self.files, self.told = files, []
+
+    def call(self, method, params=None, timeout=60):
+        if method == "VideoLibrary.GetMusicVideos":
+            return {"musicvideos": [dict({"musicvideoid": i, "file": f}, **({"uniqueid": ids} if ids else {}))
+                                    for i, (f, ids) in enumerate(self.files.items())]}
+        assert method == "VideoLibrary.SetMusicVideoDetails", method
+        self.told.append(params)
+        self.files[list(self.files)[params["musicvideoid"]]] = params["uniqueid"]
+        return "OK"
+
+
+@unittest.skipUnless(TOOLS, "needs ffmpeg")
+class SoundTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.made = tempfile.mkdtemp()
+        for name, samples in (("song", song(1)), ("other", song(2)), ("karaoke", song(1, voice=False))):
+            with open(os.path.join(cls.made, name + ".pcm"), "wb") as f:
+                samples.tofile(f)
+
+        def opus(out, pcm, *filters, rate="128k"):
+            ff("-f", "s16le", "-ar", str(RATE), "-ac", "1", "-i", cls.at(pcm + ".pcm"), *filters, "-ac", "2", "-c:a",
+               "libopus", "-b:a", rate, cls.at(out + ".webm"))
+
+        opus("right", "song")
+        opus("thin", "song", rate="50k")
+        opus("another", "other")
+        opus("karaoke", "karaoke")
+        opus("later", "song", "-af", "adelay=500:all=1")
+        opus("sooner", "song", "-ss", "0.4")
+        opus("recut", "song", "-af", "aselect='not(between(t,18,18.6))',asetpts=N/SR/TB")
+        ff("-f", "s16le", "-ar", str(RATE), "-ac", "1", "-i", cls.at("song.pcm"), "-ac", "2", "-ar", "44100", "-c:a", "aac",
+           "-b:a", "64k", cls.at("old.m4a"))
+        ff("-f", "lavfi", "-i", "testsrc2=size=320x180:rate=25:duration=%d" % SECONDS, "-c:v", "libx264", "-preset",
+           "ultrafast", cls.at("picture.mkv"))
+        with open(cls.at("words.srt"), "w") as f:
+            f.write("1\n00:00:01,000 --> 00:00:05,000\nLa la la\n")
+        with open(cls.at("cover.txt"), "w") as f:
+            f.write("an attachment")
+
+    @classmethod
+    def at(cls, name):
+        return os.path.join(cls.made, name)
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.made, ignore_errors=True)
+
+    def setUp(self):
+        self.folder, self.data = tempfile.mkdtemp(), tempfile.mkdtemp()
+        self.said = []
+        FakeYouTube.videos, FakeYouTube.found, FakeYouTube.asked, FakeYouTube.fail = {}, [], [], None
+        for name, video_id in (("right", "right_right"), ("another", "another_one"), ("karaoke", "karaoke_one"),
+                               ("later", "later_later"), ("sooner", "sooner_soon"), ("recut", "recut_recut"),
+                               ("thin", "thin_thin_t")):
+            FakeYouTube.videos[video_id] = {"file": self.at(name + ".webm"), "codec": "opus", "abr": 128,
+                                            "duration": SECONDS}
+        FakeYouTube.videos["only_old_on"] = {"file": self.at("old.m4a"), "codec": "mp4a.40.2", "abr": 64,
+                                             "duration": SECONDS}
+
+    def tearDown(self):
+        shutil.rmtree(self.folder)
+        shutil.rmtree(self.data)
+
+    def video(self, name, audio=("-i", "old.m4a"), codec=("copy",), tags=(), more=()):
+        path = os.path.join(self.folder, name + ".mkv")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        ff("-i", self.at("picture.mkv"), *[self.at(a) if a in ("old.m4a", "right.webm") else a for a in audio], "-i",
+           self.at("words.srt"), "-attach", self.at("cover.txt"), "-metadata:s:t", "mimetype=text/plain", "-map", "0:v",
+           "-map", "1:a", "-map", "2:s", "-c:v", "copy", "-c:s", "srt", "-c:a", *codec, "-metadata", "title=Song",
+           "-metadata:s:a:0", "language=eng", *tags, path)
+        os.utime(path, (1700000000, 1700000000))
+        return path
+
+    def better(self, **more):
+        return sound.Better(self.folder, self.data, sound.Sounds(*TOOLS), sound.YouTube(FakeEngine(), TOOLS[0]),
+                            self.said.append, pause=0, **more)
+
+    def go(self, better=None, limit=0):
+        better = better or self.better()
+        return better.apply(better.report(better.look()), limit)
+
+    def streams(self, path):
+        info = saver.ffprobe(TOOLS[1], path)
+        return [s["codec_type"][0] + ":" + (s.get("codec_name") or "") for s in info["streams"]], info["format"]["tags"]
+
+    def test_found_by_its_sound(self):
+        """Another song and the karaoke version come first: only the right one's sound is taken, the picture,
+        subtitles, attachment, tags and date stay, and undo brings everything back"""
+        path = self.video("BAND - Song")
+        with open(path[:-4] + ".nfo", "w", encoding="utf-8") as f:
+            f.write("<musicvideo><title>Song</title><artist>Band</artist></musicvideo>")
+        s = sound.Sounds(*TOOLS)
+        picture = s.picture(path)
+        old = open(path, "rb").read()
+        FakeYouTube.found = ["another_one", "karaoke_one", "right_right"]
+        self.assertEqual(self.go(), (1, 0), self.said)
+        self.assertEqual(FakeYouTube.asked[0], "ytsearch15:Band Song")
+        streams, tags = self.streams(path)
+        self.assertEqual(streams, ["v:h264", "a:opus", "s:subrip", "a:"])
+        self.assertEqual((tags["title"], tags["PURL"]), ("Song", "https://www.youtube.com/watch?v=right_right"))
+        self.assertEqual(s.about(path)["language"], "eng")
+        self.assertEqual(s.picture(path), picture)
+        self.assertEqual(os.stat(path).st_mtime, 1700000000)
+        self.assertGreater(s.about(path)["rate"], 90)
+        self.assertEqual(sorted(os.listdir(self.folder)), [".originals", "BAND - Song.mkv", "BAND - Song.nfo"])
+        # Once more: nothing to do
+        FakeYouTube.asked.clear()
+        self.assertEqual(self.go(), (0, 0))
+        self.assertEqual(FakeYouTube.asked, [])
+        # And back
+        self.assertEqual(self.better().undo(), 1)
+        self.assertEqual(self.streams(path)[0], ["v:h264", "a:aac", "s:subrip", "a:"])
+        self.assertAlmostEqual(os.path.getsize(path), len(old), delta=3000)
+        self.assertEqual(self.go(), (0, 0))  # as wanted: it isn't replaced again by itself
+        self.assertEqual(FakeYouTube.asked, [])
+
+    def test_a_cover(self):
+        """A cover by a small band: the original and six more famous covers come first in the search, all of the same
+        length. It's still found, and none of the others is taken for it"""
+        path = self.video("SMALL BÄND - Song (FAMOUS Cover)")
+        with open(path[:-4] + ".nfo", "w", encoding="utf-8") as f:
+            f.write("<musicvideo><title>Song (FAMOUS Cover)</title><artist>Small Bänd</artist></musicvideo>")
+        others = {"original_or": ("Famous", "Famous - Song (Official Video)", "another_one")}
+        for i in range(6):
+            others["cover_no_%d_" % i] = ("Covers %d" % i, "Famous - Song (cover by Somebody %d)" % i, "karaoke_one")
+        for video_id, (channel, title, like) in others.items():
+            FakeYouTube.videos[video_id] = dict(FakeYouTube.videos[like], about={"channel": channel, "title": title})
+        FakeYouTube.videos["right_right"]["about"] = {"channel": "Small Band Official", "title": "Song - FAMOUS cover"}
+        FakeYouTube.found = list(others) + ["right_right"]
+        self.assertEqual(self.go(), (1, 0), self.said)
+        self.assertIn("right_right", self.said[-1])
+        self.assertEqual(FakeYouTube.asked[0], "ytsearch15:Small Bänd Song FAMOUS Cover")
+        # Without the right one, the others stay out
+        os.remove(path)
+        self.video("SMALL BÄND - Song (FAMOUS Cover) again")
+        FakeYouTube.found = list(others)
+        self.assertEqual(self.go(), (0, 1), self.said)
+        self.assertIn("not the same recording", self.said[-1])
+
+    def test_links(self):
+        """The videos found end up in the .nfo and in Kodi's library: replaced, proven but not better, known from the
+        tags, and with find_link those with good sound, whose files aren't touched"""
+        def with_nfo(name, **kw):
+            path = self.video(name, **kw)
+            with open(path[:-4] + ".nfo", "w", encoding="utf-8") as f:
+                f.write("<musicvideo>\n  <title>Song</title>\n  <artist>%s</artist>\n</musicvideo>\n" % name.split(" - ")[0])
+            return path
+        paths = {"right_right": with_nfo("A - Song"), "thin_thin_t": with_nfo("B - Song"),
+                 "tagged_one_": with_nfo("C - Song", codec=("ac3", "-b:a", "192k"),
+                                         tags=("-metadata", "purl=https://www.youtube.com/watch?v=tagged_one_"))}
+        dvd = with_nfo("D - Song", codec=("ac3", "-b:a", "256k"))
+        same = open(dvd, "rb").read()
+        better = self.better()
+        kodi = FakeKodi({"/elsewhere/%s/%s" % (os.path.basename(self.folder), os.path.basename(p)): None
+                         for p in list(paths.values()) + [dvd]})
+        for name, video_id in (("A - Song.mkv", "right_right"), ("B - Song.mkv", "thin_thin_t")):
+            FakeYouTube.found = [video_id]
+            self.better().look()
+            better = self.better()
+            better.apply([name])
+        better.share_links(better.look(), kodi)
+        self.assertEqual({p["uniqueid"]["youtube"] for p in kodi.told}, set(paths))
+        for video_id, path in paths.items():
+            self.assertEqual(sound.nfo_id(path), video_id)
+        self.assertIsNone(sound.nfo_id(dvd))
+        self.assertIn("3 known, 3 of them newly in the .nfo, 3 newly in Kodi's library.", self.said[-1])
+        # The one from the DVD
+        FakeYouTube.found = ["another_one", "right_right"]
+        self.assertEqual(better.apply(["D - Song.mkv"], what=better.find_link, mark="nolink"), (1, 0), self.said)
+        kodi.told.clear()
+        better.share_links(better.look(), kodi)
+        self.assertEqual([p["uniqueid"] for p in kodi.told], [{"youtube": "right_right"}])
+        self.assertEqual(open(dvd, "rb").read(), same)
+        # Again: nothing new; and without Kodi it says how to go on
+        better.share_links(better.look(), kodi)
+        self.assertIn("4 known, 0 of them newly in the .nfo, 0 newly", self.said[-1])
+        better.share_links(better.look(), None)
+        self.assertIn("run the same command again", self.said[-1])
+
+    def test_in_step(self):
+        """YouTube's version starts a bit later or sooner than the file: the new sound is moved to fit"""
+        s = sound.Sounds(*TOOLS)
+        for video_id, name in (("later_later", "later"), ("sooner_soon", "sooner")):
+            path = self.video("BAND - " + name, tags=("-metadata", "comment=https://youtu.be/" + video_id))
+            shutil.copyfile(path, path + ".before")
+            self.assertEqual(self.go(), (1, 0), self.said)
+            alike, shift = s.compare(path + ".before", path, SECONDS)
+            self.assertGreater(alike, 0.95)
+            self.assertLess(abs(shift), 0.045)
+        self.assertNotIn("ytsearch", " ".join(FakeYouTube.asked))  # its address is in the file
+
+    def test_thin_opus(self):
+        """A WebM with YouTube's smallest Opus, as some apps save it, gets the best one and stays a WebM"""
+        path = os.path.join(self.folder, "BAND - Song.webm")
+        ff("-f", "lavfi", "-i", "testsrc2=size=320x180:rate=25:duration=%d" % SECONDS, "-i", self.at("thin.webm"), "-map", "0:v",
+           "-map", "1:a", "-c:v", "libvpx-vp9", "-b:v", "200k", "-deadline", "realtime", "-cpu-used", "8", "-c:a", "copy", path)
+        FakeYouTube.found = ["right_right"]
+        self.assertEqual(self.go(), (1, 0), self.said)
+        self.assertGreater(sound.Sounds(*TOOLS).about(path)["rate"], 90)
+        self.assertIn("webm", saver.ffprobe(TOOLS[1], path)["format"]["format_name"])
+
+    def test_left_alone(self):
+        """Another song, the karaoke version, a different cut, or no more sound than it has"""
+        path = self.video("BAND - Song")
+        before = open(path, "rb").read()
+        for video_id, why in (("another_one", "not the same recording"), ("karaoke_one", "not the same recording"),
+                              ("recut_recut", "not in step"), ("thin_thin_t", "YouTube has no more than Opus"),
+                              ("only_old_on", "YouTube has no more than AAC")):
+            FakeYouTube.found = [video_id]
+            better = self.better()
+            better.notes.clear()
+            self.assertEqual(self.go(better), (0, 1), self.said)
+            self.assertIn(why, self.said[-1])
+            self.assertEqual(open(path, "rb").read(), before)
+        self.assertEqual(os.listdir(self.folder), ["BAND - Song.mkv"])
+        FakeYouTube.asked.clear()
+        self.assertEqual(self.go(), (0, 0))  # settled
+        self.assertEqual(FakeYouTube.asked, [])
+
+    def test_good_ones(self):
+        """From a DVD and the like: nobody asks YouTube about them"""
+        self.video("DVD - AC3", codec=("ac3", "-b:a", "192k"))
+        self.video("DVD - AAC", codec=("aac", "-b:a", "192k"))
+        self.video("YouTube - AAC", audio=("-f", "lavfi", "-i", "anoisesrc=d=%d:c=pink:a=0.5" % SECONDS),
+                   codec=("aac", "-b:a", "128k", "-ac", "2"))
+        self.video("DVD - surround", codec=("ac3", "-ac", "6", "-b:a", "384k"))
+        self.video("DVD - FLAC", codec=("flac",))
+        self.video("Saved - Opus", audio=("-i", "right.webm"))
+        self.video("Mine/OWN - Song")
+        FakeYouTube.found = ["right_right"]
+        self.assertEqual(self.go(), (0, 0), self.said)
+        self.assertEqual(FakeYouTube.asked, [])
+        self.assertIn("6 videos in", self.said[0])
+        self.assertIn("     1  AC-3 6 channels", self.said)
+        self.assertEqual(self.go(self.better(subfolders=True)), (1, 0), self.said)
+
+    def test_youtube_wants_a_break(self):
+        """It stops, and goes on later with the same video"""
+        self.video("BAND - Song")
+        FakeYouTube.found, FakeYouTube.fail = ["right_right"], "ERROR: [youtube] x: Sign in to confirm you're not a bot"
+        with self.assertRaises(sound.Stop):
+            self.go()
+        # Without a connection it doesn't try all of them, either
+        for i in range(4):
+            self.video("BAND - Another %d" % i)
+        FakeYouTube.fail = "ERROR: query: Unable to download API page: <urlopen error [Errno -3] Temporary failure>"
+        self.said.clear()
+        with self.assertRaisesRegex(sound.Stop, "can't be reached"):
+            self.go()
+        self.assertEqual(len([s for s in self.said if "next time again" in s]), 3)
+        FakeYouTube.fail = None
+        self.assertEqual(self.go(), (5, 0), self.said)
+
+    def test_main_only_looks(self):
+        """Without --apply nothing changes, and it says how to go on"""
+        path = self.video("BAND - Song")
+        before = open(path, "rb").read()
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(sound.main([self.folder, "--data", self.data, "--list"]), 0)
+        self.assertIn("1 have very little sound", out.getvalue())
+        self.assertIn("BAND - Song.mkv", out.getvalue())
+        self.assertIn("--apply --links", out.getvalue())
+        self.assertEqual(open(path, "rb").read(), before)
+        self.assertNotIn("sound.pid", os.listdir(self.data))
+        notes = [n for n in os.listdir(self.data) if n.endswith(".json") and n.startswith("sound-")]
+        with open(os.path.join(self.data, notes[0])) as f:
+            self.assertEqual(json.load(f)["BAND - Song.mkv"]["about"]["codec"], "aac")
+
+
+    def test_main_applies(self):
+        """The whole way: three at first, then the rest, then back; a second one meanwhile isn't started"""
+        for i in range(3):
+            self.video("BAND - Song %d \u0416" % i, tags=("-metadata", "comment=https://youtu.be/right_right"))
+
+        class Ready(FakeEngine):
+            def __init__(self, *_, **__):
+                pass
+
+            def ready(self):
+                return True
+
+        def main(*args):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = sound.main([self.folder, "--data", self.data] + list(args))
+            return code, out.getvalue()
+
+        real = (sound.Engine, sound.PAUSE, sound.os.nice, sound.find_kodi, signal.getsignal(signal.SIGTERM),
+                signal.getsignal(signal.SIGHUP))
+        kodi = FakeKodi({os.path.join(self.folder, n): None for n in os.listdir(self.folder)})
+        sound.Engine, sound.PAUSE, sound.os.nice, sound.find_kodi = Ready, 0, lambda n: n, lambda folder: kodi
+        try:
+            code, said = main("--apply", "--limit", "1")
+            self.assertEqual(code, 0)
+            self.assertIn("1 have more sound now, 0 stayed", said)
+            with open(os.path.join(self.data, "sound.pid"), "w") as f:
+                f.write(str(self.busy()))
+            self.assertIn("running already", main("--apply")[1])
+            self.assertIn("Stopped", main("--stop")[1])
+            self.assertIn("2 have more sound now, 0 stayed", main("--apply")[1])
+            self.assertIn("3 put back", main("--undo")[1])
+            self.assertIn("3 of them were looked at before", main("--apply")[1])
+            self.assertEqual(list(kodi.files.values()), [{"youtube": "right_right"}] * 3)
+            # With --links, one with good sound gets its link, too
+            self.video("DVD - Song", codec=("ac3", "-b:a", "192k"))
+            kodi.files[os.path.join(self.folder, "DVD - Song.mkv")] = None
+            FakeYouTube.found = ["right_right"]
+            self.assertIn("--links looks for the others (1)", main()[1])
+            self.assertIn("1 more links found, 0 not", main("--apply", "--links")[1])
+            self.assertEqual(kodi.files[os.path.join(self.folder, "DVD - Song.mkv")], {"youtube": "right_right"})
+        finally:
+            sound.Engine, sound.PAUSE, sound.os.nice, sound.find_kodi = real[:4]
+            signal.signal(signal.SIGTERM, real[4])
+            signal.signal(signal.SIGHUP, real[5])
+
+    def busy(self):
+        """Something that looks like one at work"""
+        p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", "ytcast_ytdlp"])
+        self.addCleanup(p.wait)
+        self.addCleanup(p.kill)
+        for _ in range(50):
+            with open("/proc/%d/cmdline" % p.pid, "rb") as f:
+                if b"ytcast_ytdlp" in f.read():
+                    break
+        return p.pid
+
+
+if __name__ == "__main__":
+    unittest.main()

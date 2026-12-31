@@ -66,7 +66,7 @@ import xml.etree.ElementTree as ET
 from datetime import datetime
 from pathlib import Path
 
-VERSION = "1.10"
+VERSION = "1.11"
 MB_API = "https://musicbrainz.org/ws/2/"
 ACOUSTID_API = "https://api.acoustid.org/v2/lookup"
 CAA_URL = "https://coverartarchive.org/release-group/{}/front-500"
@@ -1256,6 +1256,8 @@ def identify(ctx, c, path):
 
 YT_ID_RE = re.compile(r"(?:youtube\.com/(?:watch\?(?:.*&)?v=|shorts/|embed/|live/)|youtu\.be/)([\w-]{11})")
 
+NFO_YT_RE = re.compile(r'<uniqueid\b[^>]*\btype="youtube"[^>]*>\s*([\w-]{11})\s*</uniqueid>')
+
 
 def source_url(c):
     """The web address a clip came from, if its tags carry one (mvget writes it)."""
@@ -1472,6 +1474,10 @@ def build_nfo(c, p):
             "genres": p["genres"], "also": c.get("also") or []}
     if c.get("alt_title"):
         meta["alt_title"] = c["alt_title"]
+    # its video on YouTube, from the file's tags or an earlier .nfo: Kodi keeps it as the clip's unique id
+    video = YT_ID_RE.search(source_url(c)) or NFO_YT_RE.search(c.get("nfo_text") or "")
+    if video:
+        ET.SubElement(root, "uniqueid", type="youtube", default="true").text = video.group(1)
     blob = json.dumps(meta, ensure_ascii=False, sort_keys=True).replace("--", "-\\u002d")
     root.append(ET.Comment(f" mvtag {blob} "))
     ET.indent(root, "  ")
