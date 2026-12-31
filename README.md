@@ -154,7 +154,8 @@ it first once it's there.
 While a cast plays, it can be saved into your music video library: from *YouTube Cast Receiver* under *Programs*
 (its small menu has *Save "…" to the library* while a cast plays, and the settings), or from a remote app. Kodi asks
 first, and the first time also for the library folder. A remote app, a browser extension or a script can also have a
-video saved from its link alone, without casting it. A small progress bar shows how far it is, and the TV says
+video saved from its link alone, without casting it: [Save to Kodi](https://github.com/Eugeniusz-Gienek/save-to-kodi)
+does that from Firefox. A small progress bar shows how far it is, and the TV says
 where it went. Saves wait their turn in a queue: the menu under *Programs* lists them, and one picked there can be
 stopped or taken off. The same video isn't queued twice, and one saved before is only saved again when you say so.
 
