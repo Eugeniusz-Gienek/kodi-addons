@@ -14,6 +14,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 import types
 import unittest
 
@@ -115,7 +116,10 @@ class SoundTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.made = tempfile.mkdtemp()
-        for name, samples in (("song", song(1)), ("other", song(2)), ("karaoke", song(1, voice=False))):
+        whole = song(1)
+        # Cut here, not by ffmpeg's aselect: that one leaves it whole in 8.0.1
+        recut = whole[:18 * RATE] + whole[int(18.6 * RATE):]
+        for name, samples in (("song", whole), ("other", song(2)), ("karaoke", song(1, voice=False)), ("recut", recut)):
             with open(os.path.join(cls.made, name + ".pcm"), "wb") as f:
                 samples.tofile(f)
 
@@ -129,7 +133,7 @@ class SoundTest(unittest.TestCase):
         opus("karaoke", "karaoke")
         opus("later", "song", "-af", "adelay=500:all=1")
         opus("sooner", "song", "-ss", "0.4")
-        opus("recut", "song", "-af", "aselect='not(between(t,18,18.6))',asetpts=N/SR/TB")
+        opus("recut", "recut")
         ff("-f", "s16le", "-ar", str(RATE), "-ac", "1", "-i", cls.at("song.pcm"), "-ac", "2", "-ar", "44100", "-c:a", "aac",
            "-b:a", "64k", cls.at("old.m4a"))
         ff("-f", "lavfi", "-i", "testsrc2=size=320x180:rate=25:duration=%d" % SECONDS, "-c:v", "libx264", "-preset",
@@ -210,7 +214,7 @@ class SoundTest(unittest.TestCase):
         self.assertEqual(self.go(), (0, 0))
         self.assertEqual(FakeYouTube.asked, [])
         # And back
-        self.assertEqual(self.better().undo(), 1)
+        self.assertEqual(self.better().undo(), 1, self.said)
         self.assertEqual(self.streams(path)[0], ["v:h264", "a:aac", "s:subrip", "a:"])
         self.assertAlmostEqual(os.path.getsize(path), len(old), delta=3000)
         self.assertEqual(self.go(), (0, 0))  # as wanted: it isn't replaced again by itself
@@ -288,7 +292,12 @@ class SoundTest(unittest.TestCase):
             self.assertEqual(self.go(), (1, 0), self.said)
             alike, shift = s.compare(path + ".before", path, SECONDS)
             self.assertGreater(alike, 0.95)
-            self.assertLess(abs(shift), 0.045)
+            shift += s.about(path + ".before")["start"] - s.about(path)["start"]
+            self.assertLess(abs(shift), 0.012)
+            # The sound taken out and put back, the picture stays where it is, also where it isn't the first thing in there
+            self.assertEqual(s.picture(path), s.picture(path + ".before"))
+            self.assertEqual(self.better(match=name).undo(), 1, self.said)
+            self.assertEqual(s.picture(path), s.picture(path + ".before"))
         self.assertNotIn("ytsearch", " ".join(FakeYouTube.asked))  # its address is in the file
 
     def test_thin_opus(self):
@@ -421,10 +430,11 @@ class SoundTest(unittest.TestCase):
         p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", "ytcast_ytdlp"])
         self.addCleanup(p.wait)
         self.addCleanup(p.kill)
-        for _ in range(50):
+        for _ in range(200):  # its command line is there a moment after it
             with open("/proc/%d/cmdline" % p.pid, "rb") as f:
                 if b"ytcast_ytdlp" in f.read():
                     break
+            time.sleep(0.05)
         return p.pid
 
 

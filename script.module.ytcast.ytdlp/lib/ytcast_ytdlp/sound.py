@@ -77,10 +77,11 @@ class Sounds(object):
         return saver.ffprobe(self.ffprobe, path)
 
     def about(self, path):
-        """{codec, channels, rate (kbit/s), duration, tags, language, title, tracks}"""
+        """{codec, channels, rate (kbit/s), duration, start (s), tags, language, title, tracks}"""
         info = self.probe(path)
         tracks = [s for s in info.get("streams", []) if s.get("codec_type") == "audio"]
         about = {"tracks": len(tracks), "duration": saver._f((info.get("format") or {}).get("duration")) or 0,
+                 "start": saver._f((info.get("format") or {}).get("start_time")) or 0,
                  "tags": {k.lower(): v for k, v in ((info.get("format") or {}).get("tags") or {}).items()},
                  "pictures": sum(1 for s in info.get("streams", []) if s.get("codec_type") == "video")}
         if tracks:
@@ -170,17 +171,18 @@ class Sounds(object):
         if r.returncode != 0:
             raise Problem("ffmpeg: %s" % r.stderr.strip()[-300:])
 
-    def replace(self, video, sound, out, shift, about, tags=None):
-        """video with this sound instead of its own, everything else as it is"""
-        later = ["-itsoffset", "%.3f" % shift] if shift > IN_STEP else ["-ss", "%.3f" % -shift] if shift < -IN_STEP else []
-        args = ["-i", video] + later + ["-i", sound, "-map", "0:v", "-map", "1:a:0", "-map", "0:s?", "-map", "0:t?",
-                                        "-c", "copy", "-map_metadata", "0", "-map_chapters", "0"]
+    def replace(self, video, sound, out, later, about, tags=None):
+        """video with this sound instead of its own, everything else as it is. later: seconds the sound is moved by"""
+        # copyts: every packet keeps its time. Otherwise ffmpeg lets each file start at 0, and the picture moves when it
+        # isn't the first thing in there. Sound from before the start is left out, for the same reason
+        args = ["-copyts", "-i", video, "-itsoffset", "%.6f" % later, "-i", sound, "-map", "0:v", "-map", "1:a:0",
+                "-map", "0:s?", "-map", "0:t?", "-c", "copy", "-copypriorss:a", "0", "-map_metadata", "0",
+                "-map_chapters", "0"]
         for key in ("language", "title"):
             args += ["-metadata:s:a:0", "%s=%s" % (key, about.get(key) or "")]
         for key, value in (tags or {}).items():
             args += ["-metadata", "%s=%s" % (key, value)]
-        # Without copypriorss, a packet from before the start would come along, and move the picture to make room for it
-        self.run(args + ["-copypriorss:a", "0", "-disposition:a:0", "default", "-max_muxing_queue_size", "4096", "-f",
+        self.run(args + ["-disposition:a:0", "default", "-max_muxing_queue_size", "4096", "-f",
                          "webm" if video.lower().endswith(".webm") else "matroska", out])
 
 
@@ -455,7 +457,8 @@ class Better(object):
             out = os.path.join(os.path.dirname(path), ".%s.ytcast-part" % os.path.basename(path))
             try:
                 tags = {} if tagged_id(about["tags"]) else {"PURL": "https://www.youtube.com/watch?v=" + video_id}
-                self.sounds.replace(path, sound, out, shift, about, tags)
+                # The comparison counts from where each of the two files starts
+                self.sounds.replace(path, sound, out, shift + about["start"] - new["start"], about, tags)
                 self._check(path, out, about)
                 self._keep_old(name, path)
                 shutil.copystat(path, out)
@@ -551,8 +554,8 @@ class Better(object):
         after = self.sounds.about(out)
         if after["tracks"] != 1 or after["pictures"] != about["pictures"]:
             raise Problem("something would have got lost; left alone")
-        _, shift = self.sounds.compare(path, out, about["duration"])
-        if abs(shift) > 0.05:
+        shift = self.sounds.compare(path, out, about["duration"])[1] + about["start"] - after["start"]
+        if abs(shift) > IN_STEP:
             raise Problem("the sound would have been %d ms off; left alone" % (shift * 1000))
 
     def _keep_old(self, name, path):
@@ -560,7 +563,7 @@ class Better(object):
         if os.path.exists(old):
             return  # the first one is the original
         os.makedirs(os.path.dirname(old), exist_ok=True)
-        self.sounds.run(["-i", path, "-map", "0:a:0", "-c", "copy", "-f", "matroska", old + ".part"])
+        self.sounds.run(["-copyts", "-i", path, "-map", "0:a:0", "-c", "copy", "-f", "matroska", old + ".part"])
         os.replace(old + ".part", old)
 
     # --- all of them
@@ -729,10 +732,17 @@ def main(argv=None):
     alone = Alone(os.path.join(data, "sound.pid"))
     busy = alone.running()
     if args.stop:
-        if busy:
-            os.kill(busy, signal.SIGTERM)
-        print("Stopped. The same command goes on from there." if busy else "Nothing is running.")
-        return 0
+        if not busy:
+            print("Nothing is running.")
+            return 0
+        os.kill(busy, signal.SIGTERM)
+        for _ in range(600):  # it tidies up first
+            if not alone.running():
+                print("Stopped. The same command goes on from there.")
+                return 0
+            time.sleep(0.2)
+        print("It's still finishing something. Once it's done, this says that nothing is running:  the same command with --stop")
+        return 1
     if busy:
         print("It's running already. How far it is: tail -f %s\nTo stop it: the same command with --stop" % log)
         return 1
