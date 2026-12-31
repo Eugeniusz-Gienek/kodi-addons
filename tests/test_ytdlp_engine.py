@@ -317,6 +317,25 @@ class EngineTest(unittest.TestCase):
         options.update(kwargs)
         return engine.Engine(os.path.join(self.tmp, "data"), **options)
 
+    def test_fetched_by_another(self):
+        """A run over days next to the receiver: that one fetches a newer yt-dlp and takes the old one away"""
+        here, receiver = self.make(), self.make()
+        receiver.prepare()
+        here.refresh()
+        self.assertTrue(here.ready())
+        with here.using_ytdlp() as module:
+            self.assertEqual(module.VERSION, "one")
+        self.publish_ytdlp(INFO, "two")
+        self.now[0] += 10 * 24 * 3600
+        receiver.prepare()
+        with receiver.using_ytdlp():
+            pass
+        old = here._ytdlp_path()
+        self.assertTrue(old is None or not os.path.exists(old))
+        here.refresh()
+        with here.using_ytdlp() as module:
+            self.assertEqual(module.VERSION, "two")
+
     def test_prepare_and_look_up(self):
         e = self.make()
         self.assertFalse(e.ready())

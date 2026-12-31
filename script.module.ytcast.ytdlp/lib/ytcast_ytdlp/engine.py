@@ -161,6 +161,11 @@ class Engine(object):
         except (OSError, ValueError):
             return {}
 
+    def refresh(self):
+        """What the receiver may have fetched meanwhile, for a run that goes on for days: it takes older ones away"""
+        with self.lock:
+            self.state = self._load() or self.state
+
     def _save(self):
         path = os.path.join(self.dir, "state.json")
         with open(path + ".tmp", "w", encoding="utf-8") as f:

@@ -94,6 +94,9 @@ class FakeEngine(object):
     def options(self, **more):
         return more
 
+    def refresh(self):
+        pass
+
 
 class FakeKodi(object):
     """Kodi's library: {file: unique ids}"""

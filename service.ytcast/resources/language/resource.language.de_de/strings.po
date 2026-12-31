@@ -430,3 +430,75 @@ msgstr "Als %s gespeichert, aber mvtag konnte es nicht nachschlagen (MusicBrainz
 msgctxt "#30184"
 msgid "That link doesn't lead to a YouTube video."
 msgstr "Dieser Link führt zu keinem YouTube-Video."
+
+msgctxt "#30185"
+msgid "YouTube Premium's sound"
+msgstr "Der Ton von YouTube Premium"
+
+msgctxt "#30186"
+msgid "Saved videos get the better sound YouTube has for its Premium members (about 256k instead of 128k), and their better 1080p picture where nothing larger is there, with your login on this box. Shows how to set it up, and how it is."
+msgstr "Gespeicherte Videos bekommen den besseren Ton, den YouTube für Premium-Mitglieder hat (etwa 256k statt 128k), und deren besseres 1080p-Bild, wo es nichts Größeres gibt, mit deiner Anmeldung auf diesem Gerät. Zeigt, wie man es einrichtet und wie es steht."
+
+msgctxt "#30187"
+msgid "With YouTube Premium, saved videos can have its better sound. For that, your YouTube login has to be on this box. YouTube may block accounts that are used outside its own apps, so it's used rarely, and only for this; the risk stays yours."
+msgstr "Mit YouTube Premium können gespeicherte Videos dessen besseren Ton haben. Dafür muss deine YouTube-Anmeldung auf diesem Gerät liegen. YouTube kann Konten sperren, die außerhalb seiner eigenen Apps benutzt werden, deshalb wird sie selten und nur dafür benutzt; das Risiko bleibt bei dir."
+
+msgctxt "#30188"
+msgid "Your YouTube login is here, and saved videos get YouTube Premium's sound where there is one.[CR]Last used: %s. In the last 24 hours: %d."
+msgstr "Deine YouTube-Anmeldung ist da, und gespeicherte Videos bekommen den Ton von YouTube Premium, wo es ihn gibt.[CR]Zuletzt benutzt: %s. In den letzten 24 Stunden: %d."
+
+msgctxt "#30189"
+msgid "YouTube wants to check that you're not a robot."
+msgstr "YouTube will prüfen, dass du kein Roboter bist."
+
+msgctxt "#30190"
+msgid "Your YouTube login has run out."
+msgstr "Deine YouTube-Anmeldung ist abgelaufen."
+
+msgctxt "#30191"
+msgid "There's no YouTube login in the cookie file."
+msgstr "In der Cookie-Datei ist keine YouTube-Anmeldung."
+
+msgctxt "#30192"
+msgid "This YouTube account doesn't get the better sound; it takes YouTube Premium."
+msgstr "Dieses YouTube-Konto bekommt den besseren Ton nicht; dafür braucht es YouTube Premium."
+
+msgctxt "#30193"
+msgid "Until you sign in again, videos are saved with the usual sound."
+msgstr "Bis du dich neu anmeldest, werden Videos mit dem normalen Ton gespeichert."
+
+msgctxt "#30194"
+msgid "Sign in on a computer with Firefox:[CR][B]python3 youtube_login.py %s[/B][CR](github.com/Eugeniusz-Gienek/kodi-addons, folder tools)"
+msgstr "Melde dich auf einem Computer mit Firefox an:[CR][B]python3 youtube_login.py %s[/B][CR](github.com/Eugeniusz-Gienek/kodi-addons, Ordner tools)"
+
+msgctxt "#30195"
+msgid "Remove the login"
+msgstr "Anmeldung entfernen"
+
+msgctxt "#30196"
+msgid "Try again"
+msgstr "Noch einmal versuchen"
+
+msgctxt "#30197"
+msgid "Close"
+msgstr "Schließen"
+
+msgctxt "#30198"
+msgid "Remove your YouTube login from this box?"
+msgstr "Deine YouTube-Anmeldung von diesem Gerät entfernen?"
+
+msgctxt "#30200"
+msgid "With the usual sound, though:"
+msgstr "Aber mit dem normalen Ton:"
+
+msgctxt "#30199"
+msgid "With YouTube Premium's picture and sound."
+msgstr "Mit Bild und Ton von YouTube Premium."
+
+msgctxt "#30201"
+msgid "With YouTube Premium's sound."
+msgstr "Mit dem Ton von YouTube Premium."
+
+msgctxt "#30202"
+msgid "With YouTube Premium's picture."
+msgstr "Mit dem Bild von YouTube Premium."

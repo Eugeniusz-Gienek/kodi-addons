@@ -430,3 +430,75 @@ msgstr "Zapisano jako %s, ale mvtag nie mógł go wyszukać (MusicBrainz nie odp
 msgctxt "#30184"
 msgid "That link doesn't lead to a YouTube video."
 msgstr "Ten link nie prowadzi do filmu na YouTube."
+
+msgctxt "#30185"
+msgid "YouTube Premium's sound"
+msgstr "Dźwięk z YouTube Premium"
+
+msgctxt "#30186"
+msgid "Saved videos get the better sound YouTube has for its Premium members (about 256k instead of 128k), and their better 1080p picture where nothing larger is there, with your login on this box. Shows how to set it up, and how it is."
+msgstr "Zapisywane filmy dostają lepszy dźwięk, który YouTube ma dla użytkowników Premium (około 256k zamiast 128k), a tam, gdzie nie ma nic większego, także ich lepszy obraz 1080p, z twoim logowaniem na tym urządzeniu. Pokazuje, jak to ustawić i czy działa."
+
+msgctxt "#30187"
+msgid "With YouTube Premium, saved videos can have its better sound. For that, your YouTube login has to be on this box. YouTube may block accounts that are used outside its own apps, so it's used rarely, and only for this; the risk stays yours."
+msgstr "Z YouTube Premium zapisywane filmy mogą mieć jego lepszy dźwięk. Do tego na tym urządzeniu musi być twoje logowanie do YouTube. YouTube może zablokować konta używane poza jego aplikacjami, dlatego jest ono używane rzadko i tylko do tego; ryzyko pozostaje po twojej stronie."
+
+msgctxt "#30188"
+msgid "Your YouTube login is here, and saved videos get YouTube Premium's sound where there is one.[CR]Last used: %s. In the last 24 hours: %d."
+msgstr "Twoje logowanie do YouTube jest na miejscu, a zapisywane filmy dostają dźwięk z YouTube Premium, jeśli jest dostępny.[CR]Ostatnio użyte: %s. W ciągu ostatnich 24 godzin: %d."
+
+msgctxt "#30189"
+msgid "YouTube wants to check that you're not a robot."
+msgstr "YouTube chce sprawdzić, czy nie jesteś robotem."
+
+msgctxt "#30190"
+msgid "Your YouTube login has run out."
+msgstr "Twoje logowanie do YouTube wygasło."
+
+msgctxt "#30191"
+msgid "There's no YouTube login in the cookie file."
+msgstr "W pliku cookie nie ma logowania do YouTube."
+
+msgctxt "#30192"
+msgid "This YouTube account doesn't get the better sound; it takes YouTube Premium."
+msgstr "To konto YouTube nie dostaje lepszego dźwięku; potrzebne jest YouTube Premium."
+
+msgctxt "#30193"
+msgid "Until you sign in again, videos are saved with the usual sound."
+msgstr "Dopóki nie zalogujesz się ponownie, filmy są zapisywane ze zwykłym dźwiękiem."
+
+msgctxt "#30194"
+msgid "Sign in on a computer with Firefox:[CR][B]python3 youtube_login.py %s[/B][CR](github.com/Eugeniusz-Gienek/kodi-addons, folder tools)"
+msgstr "Zaloguj się na komputerze z Firefoksem:[CR][B]python3 youtube_login.py %s[/B][CR](github.com/Eugeniusz-Gienek/kodi-addons, folder tools)"
+
+msgctxt "#30195"
+msgid "Remove the login"
+msgstr "Usuń logowanie"
+
+msgctxt "#30196"
+msgid "Try again"
+msgstr "Spróbuj ponownie"
+
+msgctxt "#30197"
+msgid "Close"
+msgstr "Zamknij"
+
+msgctxt "#30198"
+msgid "Remove your YouTube login from this box?"
+msgstr "Usunąć twoje logowanie do YouTube z tego urządzenia?"
+
+msgctxt "#30200"
+msgid "With the usual sound, though:"
+msgstr "Ale ze zwykłym dźwiękiem:"
+
+msgctxt "#30199"
+msgid "With YouTube Premium's picture and sound."
+msgstr "Z obrazem i dźwiękiem z YouTube Premium."
+
+msgctxt "#30201"
+msgid "With YouTube Premium's sound."
+msgstr "Z dźwiękiem z YouTube Premium."
+
+msgctxt "#30202"
+msgid "With YouTube Premium's picture."
+msgstr "Z obrazem z YouTube Premium."

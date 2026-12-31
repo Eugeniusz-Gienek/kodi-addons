@@ -460,7 +460,7 @@ class SaverTest(unittest.TestCase):
         real = saver.convert_cmd
         made = []
 
-        def stand_in(ffmpeg, src, out, a, meta, mode, device=None):
+        def stand_in(ffmpeg, src, out, a, meta, mode, device=None, sound=None):
             cmd = real(ffmpeg, src, out, a, meta, mode, device)
             made.append((mode, list(cmd)))
             if mode == "vaapi-hw":

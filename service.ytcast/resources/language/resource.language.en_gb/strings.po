@@ -430,3 +430,75 @@ msgstr ""
 msgctxt "#30184"
 msgid "That link doesn't lead to a YouTube video."
 msgstr ""
+
+msgctxt "#30185"
+msgid "YouTube Premium's sound"
+msgstr ""
+
+msgctxt "#30186"
+msgid "Saved videos get the better sound YouTube has for its Premium members (about 256k instead of 128k), and their better 1080p picture where nothing larger is there, with your login on this box. Shows how to set it up, and how it is."
+msgstr ""
+
+msgctxt "#30187"
+msgid "With YouTube Premium, saved videos can have its better sound. For that, your YouTube login has to be on this box. YouTube may block accounts that are used outside its own apps, so it's used rarely, and only for this; the risk stays yours."
+msgstr ""
+
+msgctxt "#30188"
+msgid "Your YouTube login is here, and saved videos get YouTube Premium's sound where there is one.[CR]Last used: %s. In the last 24 hours: %d."
+msgstr ""
+
+msgctxt "#30189"
+msgid "YouTube wants to check that you're not a robot."
+msgstr ""
+
+msgctxt "#30190"
+msgid "Your YouTube login has run out."
+msgstr ""
+
+msgctxt "#30191"
+msgid "There's no YouTube login in the cookie file."
+msgstr ""
+
+msgctxt "#30192"
+msgid "This YouTube account doesn't get the better sound; it takes YouTube Premium."
+msgstr ""
+
+msgctxt "#30193"
+msgid "Until you sign in again, videos are saved with the usual sound."
+msgstr ""
+
+msgctxt "#30194"
+msgid "Sign in on a computer with Firefox:[CR][B]python3 youtube_login.py %s[/B][CR](github.com/Eugeniusz-Gienek/kodi-addons, folder tools)"
+msgstr ""
+
+msgctxt "#30195"
+msgid "Remove the login"
+msgstr ""
+
+msgctxt "#30196"
+msgid "Try again"
+msgstr ""
+
+msgctxt "#30197"
+msgid "Close"
+msgstr ""
+
+msgctxt "#30198"
+msgid "Remove your YouTube login from this box?"
+msgstr ""
+
+msgctxt "#30200"
+msgid "With the usual sound, though:"
+msgstr ""
+
+msgctxt "#30199"
+msgid "With YouTube Premium's picture and sound."
+msgstr ""
+
+msgctxt "#30201"
+msgid "With YouTube Premium's sound."
+msgstr ""
+
+msgctxt "#30202"
+msgid "With YouTube Premium's picture."
+msgstr ""

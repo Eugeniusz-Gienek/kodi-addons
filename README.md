@@ -221,10 +221,43 @@ python3 -m ytcast_ytdlp.sound /path/to/the/videos --apply --links
   `https://www.youtube.com/watch?v=`). Nothing else about the clip changes. Videos saved by the receiver have it anyway
 - stereo AAC or Opus below 90k, which some apps save, is replaced by YouTube's best sound of that very video when that
   has a good deal more. The picture stays as it is to the byte, the old sound is kept in `.originals/sound` in that
-  folder, and `--undo` puts it back. YouTube's usual AAC (about 128k) isn't replaced by its Opus of about as much: it
+  folder, and `--undo` puts it back. (For YouTube Premium's sound, see below.) YouTube's usual AAC (about 128k) isn't replaced by its Opus of about as much: it
   has more highs, but long pure tones can sound worse in it
 - folders inside only with `--subfolders`. A big collection takes hours. It goes on when the terminal is closed, and
   started again it goes on where it stopped (`--stop` stops it). When YouTube wants a break, it says so
+
+**YouTube Premium's sound and picture:** YouTube gives its Premium members a better sound (about 256k instead of 128k),
+and of videos that aren't there in more than 1080p sometimes a better 1080p picture. Saved videos can have both, with your
+own login. On a computer with Firefox, this signs you in and puts the login on the box:
+
+```
+curl -LO https://raw.githubusercontent.com/Eugeniusz-Gienek/kodi-addons/main/tools/youtube_login.py
+python3 youtube_login.py root@KODI
+```
+
+It opens a Firefox of its own, with an empty profile. Sign in there, wait for YouTube, and close it. Only YouTube's cookies
+go to the box (`userdata/addon_data/script.module.ytcast.ytdlp/youtube-cookies.txt`, readable for its owner only), and
+nothing stays on the computer. Without a box it writes that file, to be copied by hand.
+
+- that file is as good as a password. *Settings → Saving to the library → YouTube Premium's sound* shows how it is, and
+  removes it; your Google account can end that login, too (*Security → Your devices*)
+- **YouTube may block accounts that are used outside its own apps.** So the login is used for these two only, once per
+  video; looking videos up, searching and everything else goes without it. The risk stays yours
+- when YouTube wants to check that you're not a robot, or the login has run out, it isn't used any more until you sign in
+  again. The TV says so, and videos are saved with the usual sound meanwhile
+
+The videos you have already get that sound with `--premium` (the picture stays the one you have):
+
+```
+cd /storage/.kodi/addons/script.module.ytcast.ytdlp/lib
+python3 -m ytcast_ytdlp.sound /path/to/the/videos --premium                      # only looks
+python3 -m ytcast_ytdlp.sound /path/to/the/videos --apply --premium --limit 3
+python3 -m ytcast_ytdlp.sound /path/to/the/videos --apply --premium
+```
+
+That's stereo AAC below 140k and Opus below 200k. It asks for one song every three minutes and at most a hundred in 24
+hours, so some hundred videos take days; it waits by itself. As above, only the same recording is taken, and `--undo` puts
+the old sound back.
 
 **With mvget**: *Save with: An mvget server* hands the link to an mvget server instead (its address, user and
 password in the settings): a small service that does the same on a stronger machine (converting with NVENC there),
@@ -267,7 +300,9 @@ first and then the waiting ones, and the last ten finished, newest first. Each h
 (`saving`, `waiting`, `done`, `failed`, `cancelled`) and `where` (`box` or `mvget`); a running one `step` (`looking`,
 `video`, `audio`, `convert`, `repack`, `tagging`, `library`; with mvget, mvget's own words) and `percent` (-1 when
 that can't be told); a saved one `file`, `sure` (mvtag found it in MusicBrainz or AcoustID) and `in_library` (`false`
-when Kodi's scan didn't take it); a failed one `kind`; finished ones the TV's `message` and `at` (Unix time).
+when Kodi's scan didn't take it); a failed one `kind`; finished ones the TV's `message` and `at` (Unix time). While the
+login for YouTube Premium's sound doesn't work, there's also `login`: `{"trouble": "check", "since": …, "message": "…"}`
+(`check`: YouTube wants to see that you're not a robot, `expired`, `signedout`, `premium`: the account doesn't have it).
 
 ## Building
 

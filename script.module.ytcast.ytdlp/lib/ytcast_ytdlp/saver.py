@@ -138,14 +138,16 @@ def needs_encode(a):
     return a["codec"] != "hevc" and (a["height"] > 1080 or a["codec"] == "av1")
 
 
-def convert_cmd(ffmpeg, src, out, a, meta, mode, device=None):
-    """mode: copy (repack), vaapi-hw (decoded and encoded on the chip), vaapi (decoded by the processor)"""
+def convert_cmd(ffmpeg, src, out, a, meta, mode, device=None, sound=None):
+    """mode: copy (repack), vaapi-hw (decoded and encoded on the chip), vaapi (decoded by the processor).
+    sound: (file, seconds it comes later), to be taken instead of the one in src"""
     cmd = [ffmpeg, "-hide_banner", "-nostdin", "-y", "-loglevel", "error", "-progress", "pipe:1", "-nostats"]
     if mode != "copy":
         cmd += ["-init_hw_device", "vaapi=va:%s" % device, "-filter_hw_device", "va"]
         if mode == "vaapi-hw":
             cmd += ["-hwaccel", "vaapi", "-hwaccel_output_format", "vaapi"]
-    cmd += ["-i", str(src), "-map", "0:%d" % a["vidx"], "-map", "0:a?"]
+    cmd += ["-i", str(src)] + (["-itsoffset", "%.3f" % sound[1], "-i", str(sound[0])] if sound else [])
+    cmd += ["-map", "0:%d" % a["vidx"], "-map", "1:a:0" if sound else "0:a?"]
     for index, _ in a["subs"]:
         cmd += ["-map", "0:%d" % index]
     cmd += ["-map_metadata:g", "-1", "-c:a", "copy"]
@@ -342,8 +344,9 @@ class Saver(object):
 
     def save(self, video_id, library, max_height=2160, hevc=True, av1=False, status=None, cancelled=None):
         """Saves one video into library. status(step, fraction or None) as it goes: looking, video, audio,
-        convert, repack, tagging, library. Returns mvtag's word on it (file, title, artists, sure, ...) and
-        in_library: True once Kodi has it, False when Kodi's scan didn't take it (the folder isn't a music
+        convert, repack, tagging, library. Returns mvtag's word on it (file, title, artists, sure, ...),
+        better_sound and better_picture: whether they're YouTube Premium's, login: None or why the login for that wasn't used (see
+        premium.Trouble's kinds), and in_library: True once Kodi has it, False when Kodi's scan didn't take it (the folder isn't a music
         video source there), None when that couldn't be told.
         Raises SaveError, or Cancelled when cancelled() turns true."""
         status = status or (lambda step, fraction=None: None)
@@ -371,9 +374,10 @@ class Saver(object):
         try:
             media, info, thumb = self._download(video_id, work, tools, max_height, hevc, av1, status, cancelled,
                                                 library)
+            media, sound, login, better = self._premium(video_id, media, info, work, tools, library, av1, status, cancelled)
             out = os.path.join(work, "out.mkv")
             base, tags = pick_name(info)
-            kept = self._make_mkv(media, out, tags, tools, hevc, status, cancelled)
+            kept = self._make_mkv(media, out, tags, tools, hevc, status, cancelled, sound)
             name = self._place(out, library, base)
             self._thumbnail(thumb, library, name, tools)
             result = self._tag(library, name, tools, work, status, cancelled, tags)
@@ -382,6 +386,7 @@ class Saver(object):
                 self.log("  %s's channel and description say this may be a cover, not %s's own"
                          % (info.get("channel") or "The", " / ".join(result["artists"]) or "the artist"))
             result["kept"] = kept
+            result["better_sound"], result["better_picture"], result["login"] = bool(sound), better, login
             result["in_library"] = (self._into_library(library, os.path.basename(result["file"]), status)
                                     if self.rpc else None)
             return result
@@ -465,7 +470,54 @@ class Saver(object):
 
     # --- making the MKV
 
-    def _make_mkv(self, media, out, tags, tools, hevc, status, cancelled):
+    def _premium(self, video_id, media, info, work, tools, library, av1, status, cancelled):
+        """What YouTube Premium has better of this video, for those who put their login there: (media, maybe with a better
+        picture; (file with better sound, seconds it comes later) or None; None or what's wrong with the login; whether the
+        picture is the better one). Whatever goes wrong here, there's always the usual"""
+        from . import premium, sound
+        login = premium.Premium(self.engine, self.dir, log=self.log)
+        if not login.there():
+            return media, None, None, False
+        status("audio")
+        a = analyze(ffprobe(tools[1], media))
+
+        def room(size):
+            return shutil.disk_usage(library).free > 2.1 * size + (300 << 20)
+
+        try:
+            got = login.fetch(video_id, work, better_than=(a["width"], a["height"]), av1=av1, room=room, cancelled=cancelled,
+                              progress=status)
+        except Cancelled:
+            raise
+        except premium.Trouble as e:
+            return media, None, e.kind, False
+        except Exception as e:
+            self.log("  YouTube Premium's couldn't be had, so it's the usual: %s"
+                     % str(e).replace("ERROR: ", "").split("\n")[0][:200])
+            return media, None, None, False
+        if not any(got.values()):
+            self.log("  YouTube Premium has nothing better of it")
+        better, picture = None, False
+        try:
+            if got["sound"]:
+                sounds = sound.Sounds(*tools)
+                better = got["sound"], sounds.compare(media, got["sound"], a["duration"])[1]
+        except Exception as e:
+            self.log("  YouTube Premium's sound doesn't fit, so it's the usual one: %s" % e)
+        if got["picture"]:
+            b = analyze(ffprobe(tools[1], got["picture"]))
+            if a["duration"] and b["duration"] and abs(a["duration"] - b["duration"]) < 1:
+                merged = os.path.join(work, "better.mkv")
+                r = subprocess.run([tools[0], "-hide_banner", "-nostdin", "-y", "-v", "error", "-i", got["picture"], "-i", media,
+                                    "-map", "0:v:0", "-map", "1:a?", "-map", "1:s?", "-c", "copy", merged],
+                                   capture_output=True, text=True, errors="replace")
+                if r.returncode == 0:
+                    media, picture = merged, True
+            if not picture:
+                self.log("  YouTube Premium's picture doesn't fit, so it's the usual one")
+        return media, better, None, picture
+
+    def _make_mkv(self, media, out, tags, tools, hevc, status, cancelled, sound=None):
         """Returns None, or the codec the video was kept in when it should have become HEVC but couldn't"""
         a = analyze(ffprobe(tools[1], media))
         device = self.device or vaapi_device()
@@ -482,7 +534,7 @@ class Saver(object):
                 self.log("  %s -> repacked as MKV, nothing converted" % describe(a))
         started = time.time()
         for mode in modes:
-            code, error = self._ffmpeg(convert_cmd(tools[0], media, out, a, tags, mode, device), a,
+            code, error = self._ffmpeg(convert_cmd(tools[0], media, out, a, tags, mode, device, sound), a,
                                        "convert" if mode != "copy" else "repack", status, cancelled)
             if code == 0:
                 break
@@ -493,14 +545,14 @@ class Saver(object):
             if modes != ["copy"]:  # the chip can't: the video stays as YouTube sent it
                 self.log("  converting failed, keeping %s" % a["codec"])
                 kept = a["codec"]
-                code, error = self._ffmpeg(convert_cmd(tools[0], media, out, a, tags, "copy"), a, "repack", status,
+                code, error = self._ffmpeg(convert_cmd(tools[0], media, out, a, tags, "copy", sound=sound), a, "repack", status,
                                            cancelled)
                 if code == 0:
                     modes = ["copy"]
             if not os.path.exists(out) or code != 0:
                 raise SaveError("convert", error[-300:] or "ffmpeg couldn't make the MKV")
         b = analyze(ffprobe(tools[1], out))
-        if b["n_audio"] != a["n_audio"]:
+        if b["n_audio"] != (1 if sound else a["n_audio"]):
             raise SaveError("convert", "sound tracks: %d before, %d after" % (a["n_audio"], b["n_audio"]))
         if a["duration"] and b["duration"] and abs(a["duration"] - b["duration"]) > max(2, a["duration"] * 0.002):
             raise SaveError("convert", "length changed: %.1f s -> %.1f s" % (a["duration"], b["duration"]))

@@ -430,3 +430,75 @@ msgstr "Збережено як %s, але mvtag не зміг його знай
 msgctxt "#30184"
 msgid "That link doesn't lead to a YouTube video."
 msgstr "Це посилання не веде до відео на YouTube."
+
+msgctxt "#30185"
+msgid "YouTube Premium's sound"
+msgstr "Звук із YouTube Premium"
+
+msgctxt "#30186"
+msgid "Saved videos get the better sound YouTube has for its Premium members (about 256k instead of 128k), and their better 1080p picture where nothing larger is there, with your login on this box. Shows how to set it up, and how it is."
+msgstr "Збережені відео отримують кращий звук, який YouTube має для користувачів Premium (близько 256k замість 128k), а де немає нічого більшого, також їхнє краще зображення 1080p, з вашим входом на цьому пристрої. Показує, як це налаштувати і чи все працює."
+
+msgctxt "#30187"
+msgid "With YouTube Premium, saved videos can have its better sound. For that, your YouTube login has to be on this box. YouTube may block accounts that are used outside its own apps, so it's used rarely, and only for this; the risk stays yours."
+msgstr "З YouTube Premium збережені відео можуть мати його кращий звук. Для цього на цьому пристрої має бути ваш вхід у YouTube. YouTube може заблокувати облікові записи, які використовуються поза його застосунками, тому вхід використовується рідко й лише для цього; ризик залишається вашим."
+
+msgctxt "#30188"
+msgid "Your YouTube login is here, and saved videos get YouTube Premium's sound where there is one.[CR]Last used: %s. In the last 24 hours: %d."
+msgstr "Ваш вхід у YouTube на місці, і збережені відео отримують звук із YouTube Premium, де він є.[CR]Востаннє використано: %s. За останні 24 години: %d."
+
+msgctxt "#30189"
+msgid "YouTube wants to check that you're not a robot."
+msgstr "YouTube хоче перевірити, що ви не робот."
+
+msgctxt "#30190"
+msgid "Your YouTube login has run out."
+msgstr "Ваш вхід у YouTube застарів."
+
+msgctxt "#30191"
+msgid "There's no YouTube login in the cookie file."
+msgstr "У файлі cookie немає входу в YouTube."
+
+msgctxt "#30192"
+msgid "This YouTube account doesn't get the better sound; it takes YouTube Premium."
+msgstr "Цей обліковий запис YouTube не отримує кращого звуку; потрібен YouTube Premium."
+
+msgctxt "#30193"
+msgid "Until you sign in again, videos are saved with the usual sound."
+msgstr "Доки ви не ввійдете знову, відео зберігаються зі звичайним звуком."
+
+msgctxt "#30194"
+msgid "Sign in on a computer with Firefox:[CR][B]python3 youtube_login.py %s[/B][CR](github.com/Eugeniusz-Gienek/kodi-addons, folder tools)"
+msgstr "Увійдіть на комп'ютері з Firefox:[CR][B]python3 youtube_login.py %s[/B][CR](github.com/Eugeniusz-Gienek/kodi-addons, тека tools)"
+
+msgctxt "#30195"
+msgid "Remove the login"
+msgstr "Видалити вхід"
+
+msgctxt "#30196"
+msgid "Try again"
+msgstr "Спробувати ще раз"
+
+msgctxt "#30197"
+msgid "Close"
+msgstr "Закрити"
+
+msgctxt "#30198"
+msgid "Remove your YouTube login from this box?"
+msgstr "Видалити ваш вхід у YouTube з цього пристрою?"
+
+msgctxt "#30200"
+msgid "With the usual sound, though:"
+msgstr "Але зі звичайним звуком:"
+
+msgctxt "#30199"
+msgid "With YouTube Premium's picture and sound."
+msgstr "Із зображенням і звуком із YouTube Premium."
+
+msgctxt "#30201"
+msgid "With YouTube Premium's sound."
+msgstr "Зі звуком із YouTube Premium."
+
+msgctxt "#30202"
+msgid "With YouTube Premium's picture."
+msgstr "Із зображенням із YouTube Premium."

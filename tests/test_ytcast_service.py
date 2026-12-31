@@ -69,6 +69,7 @@ class Kodi(object):
     def modules(self):
         kodi = self
         xbmc = types.ModuleType("xbmc")
+        xbmc.getIPAddress = lambda: "192.168.0.5"
         xbmc.LOGINFO = 1
         xbmc.log = lambda message, level=1: kodi.log.append(message)
 
@@ -176,7 +177,7 @@ class Kodi(object):
                 return int(kodi.settings[key])
 
             def getLocalizedString(self, string_id):
-                return "#%d %%s" % string_id
+                return "#%d %%s" % string_id + (" %d" if string_id == 30188 else "")
 
         xbmcaddon.Addon = Addon
         xbmcgui = types.ModuleType("xbmcgui")
@@ -1070,6 +1071,65 @@ class ServiceTest(unittest.TestCase):
         self.assertTrue(any("#30182" in q[0] and "Nemo" in q[0] for q in k.questions))
         self.assertTrue(any(c["method"] == "JSONRPC.NotifyAll" and c["params"]["message"] == "ytcast.save_cancel"
                             and c["params"]["data"] == {"id": 5} for c in k.rpc_calls))
+
+    def test_premium_login(self):
+        """YouTube wants to see somebody: the TV says so once, remote apps see it for as long as it lasts, the program menu
+        leads to what helps, and a video saved meanwhile says it has the usual sound"""
+        k = self.kodi
+        k.addons = {"plugin.video.youtube", "script.module.ytcast.ytdlp", "inputstream.adaptive"}
+        states, did = [{"there": True, "trouble": None, "since": None, "last": 1798700000, "today": 3}], []
+
+        class Premium(object):
+            def __init__(self, engine, data_dir):
+                pass
+
+            def state(self):
+                return dict(states[0])
+
+            def retry(self):
+                did.append("retry")
+
+            def forget(self):
+                did.append("forget")
+
+        self.saved["ytcast_ytdlp.premium"] = None
+        sys.modules["ytcast_ytdlp.premium"] = types.SimpleNamespace(Premium=Premium)
+        from ytcast import menu, premium_login
+        importlib.reload(premium_login)
+        importlib.reload(menu)
+        self.service.check_login()
+        self.assertIsNone(self.service.login_trouble)
+        states[0] = {"there": True, "trouble": "check", "since": 5, "last": 1798700000, "today": 3}
+        for _ in range(3):
+            self.service.check_login()
+        self.assertEqual(len([n for n in k.notes if "#30189" in n and "#30193" in n]), 1)
+        self.assertEqual(self.queue()["login"]["trouble"], "check")
+        self.assertIn("#30189", self.queue()["login"]["message"])
+        # The program menu: what it is and what helps, or once more
+        k.select_answer, k.custom_answer = 0, 2
+        menu.main()
+        self.assertEqual(k.selects[-1], ["#30189 %s", "#30147 %s"])
+        self.assertIn("#30194", k.questions[-1][0])
+        self.assertEqual(did, ["retry"])
+        # A save meanwhile
+        k.settings.update(library="/lib")
+        self.service.settings_changed = True
+        self.service.saving_news({"state": "done", "job": {"id": 1, "video_id": "dlrQFzLneY4", "title": "T"}, "result": {
+            "file": "T.mkv", "sure": True, "in_library": True, "login": "check", "better_sound": False}})
+        self.assertIn("#30200", k.notes[-1])
+        self.service.saving_news({"state": "done", "job": {"id": 2, "video_id": "dlrQFzLneY4", "title": "T"}, "result": {
+            "file": "T.mkv", "sure": True, "in_library": True, "login": None, "better_sound": True, "better_picture": False}})
+        self.assertIn("#30201", k.notes[-1])
+        # A new login: it's gone everywhere
+        states[0] = {"there": True, "trouble": None, "since": None, "last": None, "today": 0}
+        self.service.check_login()
+        self.assertNotIn("login", self.queue())
+        # From the settings: removed only when that's confirmed
+        k.answer = True
+        premium_login.dialog()
+        self.assertIn("#30188", k.questions[-2][0])
+        self.assertIn("#30198", k.questions[-1][0])
+        self.assertEqual(did, ["retry", "forget"])
 
     def test_save_needs_ffmpeg(self):
         """No ffmpeg on LibreELEC: Kodi offers LibreELEC's ffmpeg tools"""

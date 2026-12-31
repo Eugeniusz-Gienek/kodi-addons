@@ -18,7 +18,7 @@ import xbmcaddon
 import xbmcgui
 import xbmcvfs
 
-from . import links, protocol
+from . import links, premium_login, protocol
 from .dial import DialServer
 from .kodi_player import ENGINE, FFMPEG_TOOLS, START_TIMEOUT, KodiPlayer, has_addon
 from .lounge import Session
@@ -39,7 +39,8 @@ PROGRESS_AFTER = 4  # a cast that takes longer to start gets the progress bar; a
 SAVE_STEPS = {"looking": 30154, "video": 30155, "audio": 30156, "convert": 30157, "repack": 30158,
               "tagging": 30159, "library": 30173, "sent": 30160}
 # For remote apps (XBMC.GetInfoLabels of Window(Home).Property(...)), see the README:
-#   ytcast.save.queue   JSON {"jobs": [running first, then waiting], "done": [the last finished, newest first]}
+#   ytcast.save.queue   JSON {"jobs": [running first, then waiting], "done": [the last finished, newest first],
+#                             "login": {"trouble", "since", "message"} when YouTube Premium's sound can't be had}
 #   ytcast.save.answer  JSON {"ask", "answer", "id", "ahead"}: what became of a ytcast.save that had "ask"
 #   ytcast.saved        the playing cast's file name when it was saved before
 #   ytcast.version      this add-on's version, while it runs
@@ -147,6 +148,7 @@ class Service(object):
         self.progress_message = None
         self.progress_shown = None  # (second, message) last shown
         self.next_progress_message = None  # for the second try about to be asked for
+        self.login_trouble = None  # what's wrong with the login for YouTube Premium's sound, as remote apps see it
         self.engine_checked = 0  # when yt-dlp last got to get ready or newer
         self.uuid = self.store.get("uuid")
         if not self.uuid:
@@ -567,11 +569,32 @@ class Service(object):
                 if job.get(key):
                     entry[key] = job[key]
             return entry
-        xbmcgui.Window(10000).setProperty("ytcast.save.queue", json.dumps(
-            {"jobs": [shown(j) for j in snap["jobs"]], "done": [shown(j) for j in snap["done"]]},
-            separators=(",", ":")))
+        told = {"jobs": [shown(j) for j in snap["jobs"]], "done": [shown(j) for j in snap["done"]]}
+        if self.login_trouble:
+            told["login"] = self.login_trouble
+        xbmcgui.Window(10000).setProperty("ytcast.save.queue", json.dumps(told, separators=(",", ":")))
         if self.save_bar is not None:  # its heading says how many wait
             self.save_progress(*self.save_bar_last)
+
+    def check_login(self):
+        """YouTube Premium's sound: when its login stops working (here, or in a long run over the collection), the TV
+        says so, once, and remote apps get to know it for as long as it lasts"""
+        try:
+            found = premium_login.login()
+            state = found.state() if found else {}
+        except Exception as e:  # an unreadable file is no reason for the casts to stop
+            self.log("can't look at the YouTube login: %s" % e)
+            return
+        kind, before = state.get("trouble"), self.login_trouble or {}
+        if (kind, state.get("since")) == (before.get("trouble"), before.get("since")):
+            return
+        self.login_trouble = None
+        if kind:
+            words = "%s %s" % (premium_login.trouble_words(kind), text(30193))
+            self.login_trouble = {"trouble": kind, "since": state.get("since"), "message": words}
+            self.log("YouTube Premium's sound: %s" % words)
+            note(words, True, seconds=15)
+        self.publish_queue()
 
     def save_progress(self, message, percent):
         self.save_bar_last = (message, percent)
@@ -611,6 +634,11 @@ class Service(object):
                     message, warning = text(30162 if r.get("sure") else 30163) % shown, False
                 if r.get("kept"):
                     message += " " + text(30164) % r["kept"].upper()
+                if r.get("better_sound") or r.get("better_picture"):
+                    message += " " + text(30201 if not r.get("better_picture") else 30199 if r.get("better_sound") else 30202)
+                elif r.get("login"):
+                    message += " " + text(30200) + " " + premium_login.trouble_words(r["login"])
+                    warning = True
                 note(message, warning, seconds=12 if warning else 10)
                 job["message"] = message
                 if r.get("file"):
@@ -676,6 +704,7 @@ class Service(object):
                     if now - self.engine_checked >= ENGINE_EVERY and self.player.engine_wanted():
                         self.engine_checked = now
                         self.player.prepare_engine()
+                    self.check_login()
                     if self.receiver:
                         self.receiver.tick()
                     if self.lost_since and not self.told_no_youtube and now - self.lost_since > NO_YOUTUBE_NOTE_AFTER:

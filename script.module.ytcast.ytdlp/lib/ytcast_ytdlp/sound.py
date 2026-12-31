@@ -5,6 +5,8 @@
   python3 -m ytcast_ytdlp.sound FOLDER                      only looks
   python3 -m ytcast_ytdlp.sound FOLDER --apply --links      finds the videos on YouTube and stores their links
   python3 -m ytcast_ytdlp.sound FOLDER --apply              gives those with very little sound YouTube's best one
+  python3 -m ytcast_ytdlp.sound FOLDER --apply --premium    gives all with YouTube's usual sound the better one of
+                                                            YouTube Premium, with your login (see premium.py)
   python3 -m ytcast_ytdlp.sound FOLDER --undo               the old sound back
 
 (in the folder "lib" of this add-on; on LibreELEC /storage/.kodi/addons/script.module.ytcast.ytdlp/lib)
@@ -16,8 +18,11 @@ of the type "youtube".
 
 Very little sound is stereo AAC or Opus below 90k, which some apps save. YouTube's has to have a good deal more to be
 taken; the picture isn't touched, and the old sound stays in .originals/sound inside the folder. Its AAC of about 128k
-isn't replaced by its Opus of about as much: that has more highs, but long pure tones can sound worse in it. It goes on
-when the terminal is closed, and started again, where it stopped."""
+isn't replaced by its Opus of about as much: that has more highs, but long pure tones can sound worse in it.
+
+With --premium the account is asked for one song every few minutes and at most a hundred a day, and only for the sound;
+searching goes without it. When YouTube wants to check who's there, it stops and says so. It goes on when the terminal is
+closed, and started again, where it stopped."""
 
 import argparse
 import array
@@ -26,6 +31,7 @@ import json
 import math
 import operator
 import os
+import platform
 import re
 import shutil
 import signal
@@ -36,13 +42,14 @@ import time
 import unicodedata
 import xml.etree.ElementTree as ET
 
-from . import saver
+from . import premium, saver
 from .engine import Engine, EngineError
 
 ADDON = "script.module.ytcast.ytdlp"
 OLD_SOUNDS = os.path.join(".originals", "sound")
 LITTLE = 90  # kbit/s: below that, better sound is looked for
 MORE = 1.4  # times as much it has to be
+USUAL = {"aac": 140, "opus": 200}  # kbit/s: YouTube's usual sound is below that, and Premium's is better
 PLACES = (0.03, 0.25, 0.5, 0.75, 0.96)  # where the sounds are compared, of the whole
 AT_MOST = 1.0  # seconds one may start before the other
 ALIKE, ALIKE_MOSTLY = 0.88, 0.95  # how alike they have to be: in every place, and in the middle of them
@@ -212,6 +219,11 @@ def poor(about):
                 and 0 < about["rate"] < LITTLE)
 
 
+def usual(about):
+    """Whether it's YouTube's usual sound, or less, as far as that can be seen"""
+    return bool(about["tracks"] == 1 and 0 < about["channels"] <= 2 and 0 < about["rate"] < USUAL.get(about["codec"], 0))
+
+
 def sound_name(codec, rate):
     names = {"aac": "AAC", "opus": "Opus", "ac3": "AC-3", "eac3": "E-AC-3", "dts": "DTS", "flac": "FLAC", "mp3": "MP3",
              "vorbis": "Vorbis"}
@@ -321,8 +333,8 @@ class YouTube(object):
                     if info is not None:
                         return ydl.process_ie_result(info, download=download)
                     return ydl.extract_info(what, download=download)
-        except EngineError:
-            raise
+        except EngineError as e:
+            raise Stop("yt-dlp isn't ready: %s" % e)
         except Exception as e:
             message = str(e).replace("ERROR: ", "").split("\n")[0][:200]
             if BUSY.search(message):
@@ -359,7 +371,8 @@ class YouTube(object):
 # ------------------------------------------------------------ the folder --
 
 class Better(object):
-    def __init__(self, folder, data, sounds, youtube, say, subfolders=False, match="", skip="", pause=None):
+    def __init__(self, folder, data, sounds, youtube, say, subfolders=False, match="", skip="", pause=None, login=None):
+        self.login = login
         self.folder, self.data, self.sounds, self.youtube, self.say = folder, data, sounds, youtube, say
         self.subfolders, self.match, self.skip = subfolders, match.lower(), skip.lower()
         self.pause = PAUSE if pause is None else pause
@@ -401,7 +414,7 @@ class Better(object):
                     a = self.sounds.about(os.path.join(self.folder, name))
                 except (saver.SaveError, subprocess.SubprocessError, ValueError) as e:
                     a = {"tracks": 0, "error": str(e)}
-                known = dict({"stamp": stamp, "about": a}, **{k: known[k] for k in ("back", "id") if known.get(k)})
+                known = dict({"stamp": stamp, "about": a}, **{k: known[k] for k in ("back", "id") + (("premium",) if known.get("back") else ()) if known.get(k)})
                 self.notes[name] = known
                 if i % 25 == 0:
                     self.note(name)
@@ -410,8 +423,8 @@ class Better(object):
             self.note(names[-1])
         return about
 
-    def report(self, about):
-        """What there is; returns the names worth a look on YouTube, settled ones left out"""
+    def report(self, about, better=False):
+        """What there is; returns the names worth a look on YouTube, settled ones left out. better: with Premium"""
         kinds, wanted, other = {}, [], []
         for name, a in about.items():
             if not a.get("tracks"):
@@ -419,17 +432,19 @@ class Better(object):
             else:
                 kind = "%s%s" % (sound_name(a["codec"], 0), "" if a["channels"] <= 2 else " %d channels" % a["channels"])
                 if a["codec"] in ("aac", "opus") and a["channels"] <= 2:
-                    kind += " below %dk" % LITTLE if a["rate"] < LITTLE else " from %dk" % LITTLE
+                    limit = USUAL[a["codec"]]
+                    kind += " below %dk" % LITTLE if a["rate"] < LITTLE else ", YouTube's usual" if a["rate"] < limit \
+                        else " from %dk" % limit
             kinds[kind] = kinds.get(kind, 0) + 1
-            if a.get("tracks") and poor(a):
+            if a.get("tracks") and (usual if better else poor)(a):
                 (wanted if os.path.splitext(name)[1].lower() in (".mkv", ".webm") else other).append(name)
         self.say("%d videos in %s" % (len(about), self.folder))
         for kind, n in sorted(kinds.items(), key=lambda x: -x[1]):
             self.say("  %4d  %s" % (n, kind))
-        settled = [n for n in wanted if {"kept", "back"} & set(self.notes.get(n) or {})]
+        settled = [n for n in wanted if ({"premium"} if better else {"kept", "back"}) & set(self.notes.get(n) or {})]
         wanted = [n for n in wanted if n not in settled]
-        self.say("%d have very little sound%s." % (
-            len(wanted) + len(settled), "; %d of them were looked at before and stay as they are (--again: once more)"
+        self.say("%d have %s%s." % (
+            len(wanted) + len(settled), "YouTube's usual sound or less" if better else "very little sound", "; %d of them were looked at before and stay as they are (--again: once more)"
             % len(settled) if settled else ""))
         if other:
             self.say("%d more would, but aren't MKV files; mvtag --apply makes them so, then they can be done here."
@@ -451,27 +466,86 @@ class Better(object):
         try:
             video_id, sound, alike, shift = self._find(name, path, about, work)
             self.note(name, id=video_id)
-            new = self.sounds.about(sound)
-            if new["rate"] < MORE * about["rate"]:
-                raise Problem("YouTube has no more than %s, either" % sound_name(new["codec"], new["rate"]))
-            out = os.path.join(os.path.dirname(path), ".%s.ytcast-part" % os.path.basename(path))
-            try:
-                tags = {} if tagged_id(about["tags"]) else {"PURL": "https://www.youtube.com/watch?v=" + video_id}
-                # The comparison counts from where each of the two files starts
-                self.sounds.replace(path, sound, out, shift + about["start"] - new["start"], about, tags)
-                self._check(path, out, about)
-                self._keep_old(name, path)
-                shutil.copystat(path, out)
-                os.replace(out, path)
-            finally:
-                if os.path.exists(out):
-                    os.remove(out)
-            self.note(name, done=True, id=video_id, before=sound_name(about["codec"], about["rate"]),
-                      after=sound_name(new["codec"], new["rate"]))
-            return "%s -> %s (%s)" % (sound_name(about["codec"], about["rate"]), sound_name(new["codec"], new["rate"]),
-                                      video_id)
+            return self._put(name, path, about, video_id, sound, shift)
         finally:
             shutil.rmtree(work, ignore_errors=True)
+
+    def _put(self, name, path, about, video_id, sound, shift):
+        """This sound into the video, everything checked before it takes the old file's place"""
+        new = self.sounds.about(sound)
+        if new["rate"] < MORE * about["rate"]:
+            raise Problem("YouTube has no more than %s, either" % sound_name(new["codec"], new["rate"]))
+        out = os.path.join(os.path.dirname(path), ".%s.ytcast-part" % os.path.basename(path))
+        try:
+            tags = {} if tagged_id(about["tags"]) else {"PURL": "https://www.youtube.com/watch?v=" + video_id}
+            # The comparison counts from where each of the two files starts
+            self.sounds.replace(path, sound, out, shift + about["start"] - new["start"], about, tags)
+            self._check(path, out, about)
+            self._keep_old(name, path)
+            shutil.copystat(path, out)
+            os.replace(out, path)
+        finally:
+            if os.path.exists(out):
+                os.remove(out)
+        self.note(name, done=True, id=video_id, before=sound_name(about["codec"], about["rate"]),
+                  after=sound_name(new["codec"], new["rate"]))
+        return "%s -> %s (%s)" % (sound_name(about["codec"], about["rate"]), sound_name(new["codec"], new["rate"]), video_id)
+
+    def improve_with_premium(self, name):
+        """As improve, with YouTube Premium's sound: which video it is, is found without the login"""
+        path = os.path.join(self.folder, name)
+        about = self.sounds.about(path)
+        if not usual(about):
+            raise Problem("its sound is fine")
+        if shutil.disk_usage(self.folder).free < os.stat(path).st_size + (200 << 20):
+            raise Stop("not enough room in %s for a copy of the video" % self.folder)
+        work = tempfile.mkdtemp(prefix="ytcast-sound-")
+        try:
+            video_id, proven = self.link(name, about), False
+            while True:
+                if not video_id:
+                    found = self._find(name, path, about, work)
+                    os.remove(found[1])
+                    video_id, proven = found[0], True
+                    self.note(name, id=video_id)
+                sound = self._with_login(video_id, work)
+                if not sound:
+                    raise Problem("YouTube Premium has no better sound for it")
+                try:
+                    return self._put(name, path, about, video_id, sound,
+                                     self.sounds.compare(path, sound, about["duration"])[1])
+                except Problem as e:
+                    if proven or not str(e).startswith(("not the same", "the same recording")):
+                        raise
+                    os.remove(sound)
+                    video_id = None  # the address it came with may be another version's: looked for by name then
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+
+    def _with_login(self, video_id, work):
+        self.wait_turn()
+        self.youtube.engine.refresh()  # that may have been a day
+        try:
+            return self.login.sound(video_id, work)
+        except premium.Trouble as e:
+            raise Stop("%s. A new login helps: tools/youtube_login.py, see the README" % e)
+        except (Problem, Stop):
+            raise
+        except Exception as e:
+            raise Problem("YouTube: %s" % str(e).replace("ERROR: ", "").split("\n")[0][:200])
+
+    def wait_turn(self):
+        """Not too often: the account is somebody's"""
+        said = False
+        while True:
+            wait = self.login.wait_needed(many=True)
+            if wait <= 0:
+                return
+            if wait > 2 * premium.BETWEEN and not said:
+                self.say("  %d today, that's enough. It goes on at %s." % (
+                    self.login.state()["today"], time.strftime("%H:%M", time.localtime(self.login.clock() + wait))))
+                said = True
+            self.login.sleep(min(wait, 60))
 
     def _find(self, name, path, about, work):
         """The same video on YouTube: (id, its sound, how alike, how much later it has to come)"""
@@ -576,8 +650,9 @@ class Better(object):
         for i, name in enumerate(names):
             if limit and done >= limit:
                 break
-            left = (time.time() - started) / i * (len(names) - i) if i > 4 and not limit else 0
+            left = (time.time() - started) / i * (len(names) - i) if i > 4 and not limit and mark != "premium" else 0
             head = "[%d/%d%s] %s: " % (i + 1, len(names), ", about %s left" % clock(left) if left > 60 else "", name)
+            self.youtube.engine.refresh()
             try:
                 self.say(head + what(name))
                 done += 1
@@ -591,7 +666,7 @@ class Better(object):
                         raise Stop("YouTube can't be reached from here; check this machine's connection")
                 else:
                     self.note(name, **{mark: str(e)})
-                    self.say(head + ("stays as it is, %s" if mark == "kept" else "no link, %s") % e)
+                    self.say(head + ("no link, %s" if mark == "nolink" else "stays as it is, %s") % e)
             if i + 1 < len(names) and not (limit and done >= limit):
                 time.sleep(self.pause)
         return done, kept
@@ -607,13 +682,14 @@ class Better(object):
             out = os.path.join(os.path.dirname(path), ".%s.ytcast-part" % os.path.basename(path))
             try:
                 about = self.sounds.about(path)
+                had = about["rate"]
                 self.sounds.replace(path, old, out, 0, about)
                 self._check(path, out, about)
                 shutil.copystat(path, out)
                 os.replace(out, path)
                 os.remove(old)
                 self.notes.pop(name, None)
-                self.note(name, back=True)
+                self.note(name, back=True, **({"premium": "its old sound was put back"} if had >= premium.BETTER else {}))
                 self.say("%s: the old sound is back" % name)
                 back += 1
             except (Problem, saver.SaveError) as e:
@@ -706,7 +782,8 @@ def main(argv=None):
     p.add_argument("--subfolders", action="store_true", help="the folders inside, too")
     p.add_argument("--links", action="store_true", help="with --apply: find all the videos on YouTube, to store "
                                                         "their links (their files stay as they are)")
-    p.add_argument("--list", action="store_true", help="name the videos with very little sound")
+    p.add_argument("--premium", action="store_true", help="with YouTube Premium's better sound, and your login")
+    p.add_argument("--list", action="store_true", help="name the videos that would get another sound")
     p.add_argument("--again", action="store_true", help="also those nothing better was found for, or that got their old sound back")
     p.add_argument("--undo", action="store_true", help="put the old sound back (with --match: only there)")
     p.add_argument("--stop", action="store_true", help="stop the one that's running")
@@ -758,14 +835,24 @@ def main(argv=None):
 
     sounds = Sounds(*tools)
     engine = Engine(data, log=lambda m: say("  " + m))
-    better = Better(folder, data, sounds, YouTube(engine, tools[0]), say, args.subfolders, args.match, args.skip)
+    login = premium.Premium(engine, data, log=lambda m: say(m))
+    if args.premium and not login.usable():
+        trouble = login.state()["trouble"]
+        print("%s. On your computer, this signs you in and puts the login here:\n"
+              "  python3 youtube_login.py %s\n"
+              "It's in the folder tools of https://github.com/Eugeniusz-Gienek/kodi-addons; the README there says more." % (
+                  premium.Trouble(trouble) if trouble else "There's no YouTube login here yet",
+                  "root@" + platform.node() if platform.node() else "USER@THIS-MACHINE"))
+        return 2
+    better = Better(folder, data, sounds, YouTube(engine, tools[0]), say, args.subfolders, args.match, args.skip,
+                    login=login)
     with alone:
         if args.undo:
             say("%d put back." % better.undo())
             return 0
         if args.again:
             for known in better.notes.values():
-                for key in ("kept", "back", "nolink"):
+                for key in ("kept", "back", "nolink", "premium"):
                     known.pop(key, None)
 
         def progress(i, n):
@@ -773,7 +860,7 @@ def main(argv=None):
                 print("\rlooking at %d of %d ..." % (i, n), end="" if i < n else "\r" + " " * 40 + "\r", flush=True)
 
         about = better.look(progress)
-        wanted = better.report(about)
+        wanted = better.report(about, args.premium)
         others = [n for n in about if n not in wanted and not better.link(n, about[n])]
         unsought = [n for n in others if not {"kept", "nolink"} & set(better.notes.get(n) or {})]
         say("Links to YouTube: %d known%s." % (
@@ -783,9 +870,15 @@ def main(argv=None):
             for name in wanted:
                 a = better.notes[name]["about"]
                 say("  %-9s %s" % (sound_name(a["codec"], a["rate"]), name))
+        if args.premium and wanted:
+            say("The account is asked every %d minutes and at most %d times a day%s." % (
+                premium.BETWEEN // 60, premium.PER_DAY, "" if args.limit else ", so this takes about %s" % (
+                    "%d days" % math.ceil(len(wanted) / float(premium.PER_DAY)) if len(wanted) > premium.PER_DAY
+                    else clock(len(wanted) * premium.BETWEEN))))
         if not args.apply:
-            print("\nNothing was changed. The same command with --apply does what's possible here, --apply --links looks for "
-                  "the links, too.")
+            print("\nNothing was changed. %s" % (
+                "The same command with --apply --limit 3 does the first three, with --apply all of them." if args.premium else
+                "The same command with --apply does what's possible here, --apply --links looks for the links, too."))
             return 0
 
         def stop(*_):
@@ -803,7 +896,8 @@ def main(argv=None):
             return 2
         code = 0
         try:
-            done, kept = better.apply(wanted, args.limit)
+            done, kept = better.apply(wanted, args.limit, better.improve_with_premium, "premium") if args.premium \
+                else better.apply(wanted, args.limit)
             say("%d have more sound now, %d stayed as they were.%s" % (done, kept, " The old sound is in %s; --undo puts it "
                 "back." % os.path.join(folder, OLD_SOUNDS) if done else ""))
             if args.links:

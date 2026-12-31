@@ -141,6 +141,16 @@
           </dependencies>
           <control type="toggle"/>
         </setting>
+        <setting id="premium" type="action" label="30185" help="30186">
+          <level>0</level>
+          <data>RunScript(service.ytcast,premium)</data>
+          <dependencies>
+            <dependency type="visible">
+              <condition operator="is" setting="save_with">box</condition>
+            </dependency>
+          </dependencies>
+          <control type="button" format="action"/>
+        </setting>
         <setting id="mvget_url" type="string" label="30137" help="30144">
           <level>0</level>
           <default/>

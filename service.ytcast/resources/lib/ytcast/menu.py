@@ -10,6 +10,8 @@ import xbmc
 import xbmcaddon
 import xbmcgui
 
+from . import premium_login
+
 
 def notify(addon, message, data):
     xbmc.executeJSONRPC(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "JSONRPC.NotifyAll", "params": {
@@ -36,6 +38,13 @@ def main():
         else:
             label = text(30180) % job.get("title")
         choices.append(("job", job, label))
+    state = {}
+    try:
+        state = json.loads(home.getProperty("ytcast.save.queue") or "{}")
+    except ValueError:
+        pass
+    if state.get("login"):
+        choices.append(("login", None, premium_login.trouble_words(state["login"].get("trouble"))))
     choices.append(("settings", None, text(30147)))
     picked = xbmcgui.Dialog().select(addon.getAddonInfo("name"), [label for _, _, label in choices])
     if picked < 0:
@@ -47,5 +56,7 @@ def main():
         question = text(30181 if job.get("state") == "saving" else 30182) % job.get("title")
         if xbmcgui.Dialog().yesno(addon.getAddonInfo("name"), question):
             notify(addon, "ytcast.save_cancel", {"id": job["id"]})
+    elif what == "login":
+        premium_login.dialog()
     else:
         addon.openSettings()
