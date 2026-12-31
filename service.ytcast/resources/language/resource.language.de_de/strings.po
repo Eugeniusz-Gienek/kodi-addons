@@ -426,3 +426,7 @@ msgstr "%s aus der Speicher-Warteschlange nehmen?"
 msgctxt "#30183"
 msgid "Saved as %s, but mvtag couldn't look it up (MusicBrainz didn't answer), so it has only what YouTube says. Run mvtag on it later."
 msgstr "Als %s gespeichert, aber mvtag konnte es nicht nachschlagen (MusicBrainz hat nicht geantwortet), es hat nur die Angaben von YouTube. Lass mvtag später darüber laufen."
+
+msgctxt "#30184"
+msgid "That link doesn't lead to a YouTube video."
+msgstr "Dieser Link führt zu keinem YouTube-Video."

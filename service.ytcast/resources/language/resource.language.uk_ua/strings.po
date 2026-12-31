@@ -426,3 +426,7 @@ msgstr "Прибрати %s з черги збереження?"
 msgctxt "#30183"
 msgid "Saved as %s, but mvtag couldn't look it up (MusicBrainz didn't answer), so it has only what YouTube says. Run mvtag on it later."
 msgstr "Збережено як %s, але mvtag не зміг його знайти (MusicBrainz не відповів), тож воно має лише дані з YouTube. Пізніше запустіть на ньому mvtag."
+
+msgctxt "#30184"
+msgid "That link doesn't lead to a YouTube video."
+msgstr "Це посилання не веде до відео на YouTube."

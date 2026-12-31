@@ -18,7 +18,7 @@ import xbmcaddon
 import xbmcgui
 import xbmcvfs
 
-from . import protocol
+from . import links, protocol
 from .dial import DialServer
 from .kodi_player import ENGINE, FFMPEG_TOOLS, START_TIMEOUT, KodiPlayer, has_addon
 from .lounge import Session
@@ -42,8 +42,9 @@ SAVE_STEPS = {"looking": 30154, "video": 30155, "audio": 30156, "convert": 30157
 #   ytcast.save.queue   JSON {"jobs": [running first, then waiting], "done": [the last finished, newest first]}
 #   ytcast.save.answer  JSON {"ask", "answer", "id", "ahead"}: what became of a ytcast.save that had "ask"
 #   ytcast.saved        the playing cast's file name when it was saved before
-# and through JSONRPC.NotifyAll: ytcast.save {"confirmed", "again", "ask"}, ytcast.save_cancel {"id"},
-# ytcast.save_move {"id", "position"}
+#   ytcast.version      this add-on's version, while it runs
+# and through JSONRPC.NotifyAll: ytcast.save {"confirmed", "again", "ask", "url", "title"},
+# ytcast.save_cancel {"id"}, ytcast.save_move {"id", "position"}
 SAVE_COMMANDS = ("ytcast.save", "ytcast.save_cancel", "ytcast.save_move")
 ENGINE_EVERY = 6 * 3600  # how often yt-dlp (when it plays the casts) gets to look for a newer self
 
@@ -186,6 +187,7 @@ class Service(object):
             self.ssdp = None
         for session in self.sessions.values():
             session.start()
+        xbmcgui.Window(10000).setProperty("ytcast.version", ADDON.getAddonInfo("version"))
         self.lost_since = time.time()
         self.log("ready as \"%s\", DIAL on port %d" % (s.name, port))
         if not self.store.get("welcomed"):
@@ -201,6 +203,7 @@ class Service(object):
         self.close_save_bar()
         self.show_cast(stopping=True)
         xbmcgui.Window(10000).clearProperty("ytcast.save.queue")
+        xbmcgui.Window(10000).clearProperty("ytcast.version")
         stopping = [threading.Thread(target=session.stop, name="ytcast-stop-%s" % theme, daemon=True)
                     for theme, session in self.sessions.items()]
         for thread in stopping:
@@ -451,18 +454,29 @@ class Service(object):
                 dict(more, ask=str(asked["ask"]), answer=answer), separators=(",", ":")))
 
     def request_save(self, data):
-        """Save to library, asked through JSONRPC.NotifyAll's ytcast.save. data: "confirmed" when the one asking
-        has already made sure, "again" when a video saved before is to be saved once more, "ask" to get an answer
-        in ytcast.save.answer"""
+        """Save to library, asked through JSONRPC.NotifyAll's ytcast.save. data: "url" a link to the YouTube video
+        (or its id) and maybe its "title", else it's the playing cast; "confirmed" when the one asking has already
+        made sure, "again" when a video saved before is to be saved once more, "ask" to get an answer in
+        ytcast.save.answer"""
         asked = self.command_data(data)
-        now = self.cast_now()
+        if "url" in asked:
+            video = links.video_id(asked["url"])
+            if not video:
+                self.log("asked to save something that isn't a YouTube video")
+                if not asked.get("ask"):  # nobody there who'd say it
+                    note(text(30184), True)
+                self.answer(asked, "link")
+                return
+            now = {"video_id": video, "title": links.clean_title(asked.get("title"))}
+        else:
+            now = self.cast_now()
         if not now:
             note(text(30151))
             self.answer(asked, "nothing")
             return
         waiting = self.saving.find(now["video_id"]) if self.saving else None
         if waiting is not None:
-            note(text(30176) % now["title"])
+            note(text(30176) % (now["title"] or waiting["title"]))
             self.answer(asked, "duplicate", id=waiting["id"])
             return
         self.save_serial += 1
@@ -477,8 +491,12 @@ class Service(object):
             self.answer(asked, "engine")
             self.offer_engine()
             return
+        now["title"] = now["title"] or links.look_up_title(now["video_id"]) or now["video_id"]
         before = self.saved_as(now["video_id"])
         if before and not asked.get("again"):
+            if "url" in asked and asked.get("ask"):  # asked from elsewhere, maybe nobody's at the TV: it asks there
+                self.answer(asked, "saved", file=os.path.splitext(before)[0])
+                return
             if not xbmcgui.Dialog().yesno(ADDON.getAddonInfo("name"), text(30177) % before):
                 self.answer(asked, "cancelled")
                 return

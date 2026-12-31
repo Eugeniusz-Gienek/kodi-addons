@@ -153,7 +153,8 @@ it first once it's there.
 
 While a cast plays, it can be saved into your music video library: from *YouTube Cast Receiver* under *Programs*
 (its small menu has *Save "…" to the library* while a cast plays, and the settings), or from a remote app. Kodi asks
-first, and the first time also for the library folder. A small progress bar shows how far it is, and the TV says
+first, and the first time also for the library folder. A remote app, a browser extension or a script can also have a
+video saved from its link alone, without casting it. A small progress bar shows how far it is, and the TV says
 where it went. Saves wait their turn in a queue: the menu under *Programs* lists them, and one picked there can be
 stopped or taken off. The same video isn't queued twice, and one saved before is only saved again when you say so.
 
@@ -205,7 +206,7 @@ cast plays); `Window(Home).Property(ytcast.saved)` has its file name when it was
 
 | Message | Data | What it does |
 |---|---|---|
-| `ytcast.save` | `{"confirmed": true, "again": true, "ask": "…"}` | saves the playing cast; `confirmed`: the TV doesn't ask again, `again`: nor about one saved before; `ask`: any word of yours, to find the answer |
+| `ytcast.save` | `{"url": "…", "title": "…", "confirmed": true, "again": true, "ask": "…"}` | saves a video. All of it is optional. `url`: a link to a YouTube video, or its id (from 0.13.0 on); without it, it's the playing cast. `title`: what to call it meanwhile, else YouTube is asked. `confirmed`: the TV doesn't ask again, `again`: nor about one saved before; `ask`: any word of yours, to find the answer |
 | `ytcast.save_cancel` | `{"id": 3}` | takes a waiting save off the queue, or stops the running one |
 | `ytcast.save_move` | `{"id": 3, "position": 0}` | puts a waiting save at that place among the waiting ones (0: next) |
 
@@ -214,9 +215,19 @@ cast plays); `Window(Home).Property(ytcast.saved)` has its file name when it was
  "params": {"sender": "kinopilot", "message": "ytcast.save", "data": {"confirmed": true, "ask": "k7"}}}
 ```
 
+Before sending a `url`, check that `Window(Home).Property(ytcast.version)` has something in it: it's there from 0.13.0
+on, while the add-on runs. An older one doesn't know links and saves the playing cast instead. From a script:
+
+```sh
+curl -u user:password -H 'Content-Type: application/json' http://kodi:8080/jsonrpc -d '{"jsonrpc": "2.0", "id": 1,
+  "method": "JSONRPC.NotifyAll", "params": {"sender": "script", "message": "ytcast.save",
+  "data": {"url": "https://www.youtube.com/watch?v=…", "confirmed": true}}}'
+```
+
 `Window(Home).Property(ytcast.save.answer)` then says what became of it, as JSON: `{"ask": "k7", "answer": "queued",
 "id": 3, "ahead": 1}`. The answer is `queued`, `duplicate` (that video is in the queue already, `id` is its save),
-`nothing` (no cast plays), `cancelled` (no on the TV), `folder` (the TV asks for the library folder first) or `engine`
+`saved` (a `url` that was saved before, as `file`; ask the person and send it again with `again`), `nothing` (no cast
+plays), `link` (that isn't a YouTube video), `cancelled` (no on the TV), `folder` (the TV asks for the library folder first) or `engine`
 (the yt-dlp add-on is missing; Kodi offers it).
 
 `Window(Home).Property(ytcast.save.queue)` has the queue as JSON: `{"jobs": [...], "done": [...]}`, the running save

@@ -426,3 +426,7 @@ msgstr "Usunąć %s z kolejki zapisywania?"
 msgctxt "#30183"
 msgid "Saved as %s, but mvtag couldn't look it up (MusicBrainz didn't answer), so it has only what YouTube says. Run mvtag on it later."
 msgstr "Zapisano jako %s, ale mvtag nie mógł go wyszukać (MusicBrainz nie odpowiedział), więc ma tylko dane z YouTube. Uruchom później na nim mvtag."
+
+msgctxt "#30184"
+msgid "That link doesn't lead to a YouTube video."
+msgstr "Ten link nie prowadzi do filmu na YouTube."

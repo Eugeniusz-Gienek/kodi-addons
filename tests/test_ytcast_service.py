@@ -158,7 +158,7 @@ class Kodi(object):
                 if self.addon_id == "script.module.ytcast.ytdlp":
                     return {"path": os.path.join(kodi.data, "engine-addon"), "version": kodi.engine_version}[key]
                 return {"id": "service.ytcast", "path": ADDON, "profile": kodi.data, "name": "YouTube Cast Receiver",
-                        "icon": "icon.png"}[key]
+                        "icon": "icon.png", "version": "0.0.1"}[key]
 
             def getSetting(self, key):
                 return kodi.settings.get(key, "")
@@ -951,6 +951,106 @@ class ServiceTest(unittest.TestCase):
         self.assertTrue(wait_for(lambda: '"queued"' in k.home.get("ytcast.save.answer", "")))
         self.assertEqual(len(k.questions), questions)  # not asked again
         self.assertTrue(wait_for(lambda: saves))
+
+    def ask_save(self, token, **data):
+        """What a remote is told about a save it asks for"""
+        k = self.kodi
+        self.service.monitor.onNotification("firefox", "Other.ytcast.save", json.dumps(dict(data, ask=token)))
+        self.assertTrue(wait_for(lambda: '"%s"' % token in k.home.get("ytcast.save.answer", "")))
+        return json.loads(k.home["ytcast.save.answer"])
+
+    def test_save_a_link(self):
+        """A remote sends a link: saved without a cast, one that plays isn't touched, and the TV isn't asked when
+        the remote can (nobody may be there)"""
+        k = self.kodi
+        k.addons = {"plugin.video.youtube", "script.module.ytcast.ytdlp", "inputstream.adaptive"}
+        k.settings.update(library="/media/KitchenMedia/Wideo")
+        self.service.settings_changed = True
+        self.assertTrue(wait_for(lambda: k.home.get("ytcast.version")))  # how a remote knows links are taken
+        from ytcast import links
+        self.addCleanup(setattr, links, "look_up_title", links.look_up_title)
+        links.look_up_title = lambda video: "Dark Christmas"
+        gate = threading.Event()
+        saves = self.fake_saver(gate=gate)
+        link = "https://www.youtube.com/watch?v=dlrQFzLneY4&list=RDMM&t=12s"
+        self.assertEqual(self.ask_save("a", url=link, title="TARJA - [B]Dark[/B] Christmas", confirmed=True),
+                         {"ask": "a", "answer": "queued", "id": 1, "ahead": 0})
+        self.assertTrue(wait_for(lambda: self.queue()["jobs"]))
+        self.assertEqual(self.queue()["jobs"][0]["title"], "TARJA - Dark Christmas")
+        self.assertEqual(self.ask_save("b", url="https://youtu.be/dlrQFzLneY4", confirmed=True),
+                         {"ask": "b", "answer": "duplicate", "id": 1})
+        self.assertEqual(self.ask_save("c", url="https://example.com/watch?v=dlrQFzLneY4", confirmed=True),
+                         {"ask": "c", "answer": "link"})
+        self.assertFalse(any("#30184" in n for n in k.notes))  # the remote says it
+        gate.set()
+        self.assertTrue(wait_for(lambda: self.queue()["done"]))
+        self.assertEqual(saves, [("dlrQFzLneY4", "/media/KitchenMedia/Wideo", 2160, True)])
+        self.assertEqual((k.questions, k.played), ([], []))
+        k.files.add("/media/KitchenMedia/Wideo/TARJA - Dark Christmas.mkv")
+        self.assertEqual(self.ask_save("d", url=link, confirmed=True),
+                         {"ask": "d", "answer": "saved", "file": "TARJA - Dark Christmas"})
+        self.assertEqual(k.questions, [])
+        self.assertEqual(self.ask_save("e", url=link, confirmed=True, again=True)["answer"], "queued")
+        self.assertTrue(wait_for(lambda: len(saves) == 2))
+        self.assertFalse(any("Traceback" in line for line in k.log), k.log)
+
+    def test_save_a_link_unconfirmed(self):
+        """A link from something that doesn't say it has asked: the TV asks. Without a title it's looked up"""
+        k = self.kodi
+        k.addons = {"plugin.video.youtube", "script.module.ytcast.ytdlp", "inputstream.adaptive"}
+        k.settings.update(library="/lib")
+        self.service.settings_changed = True
+        saves = self.fake_saver()
+        from ytcast import links
+        self.addCleanup(setattr, links, "look_up_title", links.look_up_title)
+        links.look_up_title = lambda video: "Nemo (Live)"
+        k.answer = False
+        self.assertEqual(self.ask_save("n", url="aaaaaaaaaaa")["answer"], "cancelled")
+        self.assertIn("#30150 Nemo (Live)", k.questions[0][0])
+        self.assertEqual(saves, [])
+        links.look_up_title = lambda video: ""  # YouTube doesn't say: its id then
+        k.answer = True
+        self.assertEqual(self.ask_save("y", url="aaaaaaaaaaa")["answer"], "queued")
+        self.assertIn("#30150 aaaaaaaaaaa", k.questions[1][0])
+        self.service.monitor.onNotification("script", "Other.ytcast.save", '{"url": "https://example.com/"}')
+        self.assertTrue(wait_for(lambda: any("#30184" in n for n in k.notes)))
+
+    def test_links(self):
+        from ytcast import links
+        for link in ("https://www.youtube.com/watch?v=dlrQFzLneY4", "youtube.com/watch?t=3&v=dlrQFzLneY4#x",
+                     "https://music.youtube.com/watch?v=dlrQFzLneY4&list=x", "https://m.youtube.com/watch?v=dlrQFzLneY4",
+                     "https://youtu.be/dlrQFzLneY4?si=abc", "https://www.youtube.com/shorts/dlrQFzLneY4",
+                     "https://www.youtube.com/live/dlrQFzLneY4?feature=share", " dlrQFzLneY4 ",
+                     "https://www.youtube-nocookie.com/embed/dlrQFzLneY4"):
+            self.assertEqual(links.video_id(link), "dlrQFzLneY4", link)
+        for link in ("", None, 5, "https://www.youtube.com/", "https://www.youtube.com/@tarja", "https://youtu.be/",
+                     "https://www.youtube.com/playlist?list=PLx", "https://notyoutube.com/watch?v=dlrQFzLneY4",
+                     "https://youtube.com.example.org/watch?v=dlrQFzLneY4", "file:///watch?v=dlrQFzLneY4",
+                     "https://www.youtube.com/watch?v=../../etc/x", "https://[bad", "javascript:alert(1)"):
+            self.assertIsNone(links.video_id(link), link)
+        self.assertEqual(links.clean_title(" A\n[COLOR red]B[/COLOR] [Live]\x07 "), "A B [Live]")
+        self.assertEqual(len(links.clean_title("x" * 900)), 200)
+
+        class Reply(object):
+            def __init__(self, body):
+                self.body = body
+
+            def read(self, size):
+                return self.body
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                pass
+        asked = []
+
+        def opener(url, timeout):
+            asked.append(url)
+            return Reply(b'{"title": "TARJA - Dark Christmas", "author_name": "Tarja"}')
+        self.assertEqual(links.look_up_title("dlrQFzLneY4", opener), "TARJA - Dark Christmas")
+        self.assertIn("watch%3Fv%3DdlrQFzLneY4", asked[0])
+        self.assertEqual(links.look_up_title("dlrQFzLneY4", lambda url, timeout: Reply(b"Unauthorized")), "")
 
     def test_program_menu_queue(self):
         """The program menu lists the saves; one picked there can be stopped"""
