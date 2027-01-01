@@ -443,6 +443,42 @@ class CollectionTest(PremiumCase):
         self.assertEqual((login.state()["today"], login.state()["trouble"]), (2, None))
         self.assertIn("A - Known.mkv: AAC", self.said[-1])
 
+    def test_incomplete(self):
+        """yt-dlp couldn't solve YouTube's puzzle: what isn't on its list then isn't missing on YouTube. It's tried again, and
+        neither the song nor the account gets a mark for it"""
+        login = self.login()
+        self.video("A - Known", "right_right")
+        FakeYtdlp.formats = USUAL
+        FakeYtdlp.says = ["[youtube] right_right: n challenge solving failed: Some (or all) formats may be missing. Ensure you have "
+                          "a supported JavaScript runtime"]
+        self.assertEqual(self.go(), (0, 1), self.said)
+        self.assertIn("once more at the end", " ".join(self.said))
+        self.assertIn("YouTube's answer was incomplete, yt-dlp couldn't solve its puzzle; next time again", self.said[-1])
+        self.assertNotIn("premium", self.better().notes["A - Known.mkv"])
+        self.assertFalse(login._load().get("without"))
+        # Some of it was missing, but not what it's about
+        FakeYtdlp.formats = USUAL + BETTER
+        self.assertEqual(self.go(), (1, 0), self.said)
+
+    def test_incomplete_for_days(self):
+        """A newer yt-dlp solves it again, some day: the account isn't asked for all the others in vain until then"""
+        self.login()
+        names = [n + " - Song" for n in "ABCDE"]
+        for name in names:
+            self.video(name, "right_right")
+        FakeYtdlp.formats, FakeYtdlp.says = USUAL, ["No supported JavaScript runtime could be found. Only deno is enabled by default"]
+        slept = []
+
+        def sleep(seconds):
+            slept.append(seconds)
+            if seconds == sound.LONG_BREAK:
+                FakeYtdlp.formats, FakeYtdlp.says = USUAL + BETTER, []
+        with mock.patch.object(sound.time, "sleep", sleep):
+            self.assertEqual(self.go(), (5, 0), self.said)
+        self.assertEqual(slept.count(sound.LONG_BREAK), 1)
+        self.assertEqual(len([s for s in self.said if "takes a newer yt-dlp" in s]), 1, self.said)
+        self.assertEqual(len(FakeYtdlp.asked), 3 * 2 + 5)
+
     def test_enough_for_today(self):
         """After a hundred it waits for tomorrow, and says so"""
         login = self.login()

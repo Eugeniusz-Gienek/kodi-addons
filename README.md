@@ -230,7 +230,9 @@ python3 -m ytcast_ytdlp.sound /path/to/the/videos --apply --links
   has more highs, but long pure tones can sound worse in it
 - folders inside only with `--subfolders`. A big collection takes hours. It goes on when the terminal is closed, and
   started again it goes on where it stopped (`--stop` stops it). When the connection is gone, it waits and goes on by
-  itself once that's back. When YouTube wants a break, it says so
+  itself once that's back. When YouTube wants a break, it says so. An update of the add-on meanwhile doesn't disturb it
+  (from 0.3.2 on); what's new in it takes `--stop` and the same command again
+- a video once looked at isn't looked at again. `--again` does, with `--match TEXT` only for those with that in their name
 
 **YouTube Premium's sound and picture:** YouTube gives its Premium members a better sound (about 256k instead of 128k),
 and of videos that aren't there in more than 1080p sometimes a better 1080p picture. Saved videos can have both, with your

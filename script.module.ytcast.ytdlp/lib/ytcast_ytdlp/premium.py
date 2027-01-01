@@ -34,6 +34,8 @@ WITHOUT_ENOUGH = 8  # songs in a row without better sound, from an account that 
 DAY = 24 * 3600
 
 CHECK = re.compile(r"not a bot|captcha|unusual traffic|too many requests|HTTP Error 429|try again later|rate.?limit", re.I)
+# yt-dlp couldn't solve YouTube's puzzle, so some formats, or all, weren't on its list
+UNSOLVED = re.compile(r"(?:challenge|signature) solving failed|No supported JavaScript runtime", re.I)
 GONE = re.compile(r"cookies are no longer valid|account has been|account is (?:suspended|disabled)", re.I)
 
 
@@ -51,11 +53,18 @@ class Trouble(Exception):
         self.kind = kind
 
 
+class Incomplete(Exception):
+    """Not everything this video has was on yt-dlp's list, so what's missing says nothing about it"""
+
+    def __init__(self):
+        Exception.__init__(self, "YouTube's answer was incomplete, yt-dlp couldn't solve its puzzle")
+
+
 class Ears(object):
     """Listens to yt-dlp for what it only says in passing. Only warnings and errors get into the log"""
 
     def __init__(self, log):
-        self.log, self.signed_in, self.premium, self.gone = log, False, False, False
+        self.log, self.signed_in, self.premium, self.gone, self.unsolved = log, False, False, False, False
 
     def debug(self, message):
         self.signed_in = self.signed_in or "Found YouTube account cookies" in message
@@ -65,6 +74,7 @@ class Ears(object):
 
     def warning(self, message):
         self.gone = self.gone or bool(GONE.search(message))
+        self.unsolved = self.unsolved or bool(UNSOLVED.search(message))
         self.log("  yt-dlp (signed in): %s" % message.split("\n")[0][:200])
 
     error = warning
@@ -181,8 +191,8 @@ class Premium(object):
     def fetch(self, video_id, folder, better_than=None, av1=False, room=None, cancelled=None, progress=None):
         """{"sound", "picture"}: the files with the better ones, None for what it doesn't have. The picture only with
         better_than, the (width, height) there is without the login: a larger one beats 1080p Premium. room(bytes):
-        whether there's enough for it. progress("audio" or "video", fraction). Raises Trouble, or what yt-dlp raises when
-        it's only about this video. Who asks for many calls wait_needed first"""
+        whether there's enough for it. progress("audio" or "video", fraction). Raises Trouble, Incomplete, or what yt-dlp
+        raises when it's only about this video. Who asks for many calls wait_needed first"""
         with self._alone():
             if not self.usable():
                 raise Trouble(self.state()["trouble"] or "signedout")
@@ -267,6 +277,8 @@ class Premium(object):
         if any(got.values()):
             self._save(last=int(self.clock()), without=0)
         elif not any(best.values()):
+            if ears.unsolved:
+                raise Incomplete()
             without = 0 if ears.premium else int(self._load().get("without") or 0) + 1
             self._save(without=without)
             if without >= WITHOUT_ENOUGH:

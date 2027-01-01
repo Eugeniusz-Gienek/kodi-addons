@@ -60,8 +60,8 @@ def ff(*args, **kw):
 
 class FakeYouTube(object):
     """What sound.py uses of yt-dlp. videos: {id: dict(file=, codec=, abr=, duration=, about=)}; fail: what everything
-    raises, broken: {part of what's asked for: what that raises}"""
-    videos, found, asked, fail, broken = {}, [], [], None, {}
+    raises, broken: {part of what's asked for: what that raises}; unsolved: it couldn't see everything"""
+    videos, found, asked, fail, broken, unsolved = {}, [], [], None, {}, False
 
     def __init__(self, options):
         self.options = options
@@ -82,6 +82,8 @@ class FakeYouTube(object):
         if what.startswith("ytsearch"):
             return {"entries": [dict({"id": i, "duration": self.videos[i]["duration"]}, **self.videos[i].get("about", {}))
                                 for i in self.found]}
+        if self.unsolved and "logger" in self.options:
+            self.options["logger"].warning("[youtube] x: n challenge solving failed: Some (or all) formats may be missing.")
         video = self.videos.get(what.split("=")[1])
         if not video:
             raise RuntimeError("ERROR: Video unavailable")
@@ -165,7 +167,7 @@ class SoundTest(unittest.TestCase):
         self.folder, self.data = tempfile.mkdtemp(), tempfile.mkdtemp()
         self.said = []
         FakeYouTube.videos, FakeYouTube.found, FakeYouTube.asked, FakeYouTube.fail = {}, [], [], None
-        FakeYouTube.broken = {}
+        FakeYouTube.broken, FakeYouTube.unsolved = {}, False
         # Nobody asks the real one here
         there = mock.patch.object(sound.YouTube, "there", lambda _: True)
         there.start()
@@ -448,6 +450,41 @@ class SoundTest(unittest.TestCase):
         self.assertEqual(slept.count(sound.BREAK), 1)
         self.assertEqual(len([s for s in self.said if "3 in a row didn't come through" in s]), 1)
 
+    def test_incomplete(self):
+        """Not much better, but yt-dlp couldn't see everything there is: not the last word about this video"""
+        self.video("BAND - Song", tags=("-metadata", "comment=https://youtu.be/thin_thin_t"))
+        FakeYouTube.unsolved = True
+        self.assertEqual(self.go(), (0, 1), self.said)
+        self.assertIn("incomplete", self.said[-1])
+        self.assertNotIn("kept", self.better().notes["BAND - Song.mkv"])
+        FakeYouTube.videos["thin_thin_t"]["file"] = self.at("right.webm")  # what there is was enough
+        self.assertEqual(self.go(), (1, 0), self.said)
+        # And without any format at all
+        self.video("BAND - Other", tags=("-metadata", "comment=https://youtu.be/nothing_at_"))
+        self.assertEqual(self.go(), (0, 1), self.said)
+        self.assertIn("incomplete", self.said[-1])
+
+    def test_odd_pictures(self):
+        """Cut somewhere, so it doesn't begin with a keyframe: every frame stays. A picture that isn't the same is noticed"""
+        path = self.video("BAND - Song", tags=("-metadata", "comment=https://youtu.be/right_right"))
+        for first in (1, 5):
+            cut = os.path.join(self.folder, "CUT - Song %d.mkv" % first)
+            ff("-i", path, "-map", "0:v", "-map", "0:a", "-c", "copy", "-copyinkf", "-bsf:v", "noise=drop='lt(n\\,%d)'" % first, cut)
+        s = sound.Sounds(*TOOLS)
+        before = {n: s.picture(os.path.join(self.folder, n)) for n in os.listdir(self.folder)}
+        self.assertEqual({len(p) for p in before.values()}, {SECONDS * 25, SECONDS * 25 - 1, SECONDS * 25 - 5})
+        self.assertEqual(self.go(), (3, 0), self.said)
+        for name, picture in before.items():
+            after = s.picture(os.path.join(self.folder, name))
+            self.assertEqual([p.split(",")[1] for p in after], [p.split(",")[1] for p in picture], name)
+        self.assertIsNone(s.picture_changed(path, path))
+        self.assertEqual(s.picture_changed(path, cut), "%d frames instead of %d" % (SECONDS * 25 - 5, SECONDS * 25))
+        with mock.patch.object(s, "picture", lambda p: {"a": ["0.000000,900", "0.040000,50"], "b": ["0.001000,900", "0.040000,51"],
+                                                        "c": ["0.000000,900", "0.060000,50"], "d": ["0.000000,900", "0.041000,50"]}[p]):
+            self.assertEqual(s.picture_changed("a", "b"), "frame 2: 0.040000,51 instead of 0.040000,50")
+            self.assertEqual(s.picture_changed("a", "c"), "frame 2: 0.060000,50 instead of 0.040000,50")
+            self.assertIsNone(s.picture_changed("a", "d"))
+
     def test_there(self):
         """Any answer will do, except that it has a problem itself"""
         codes = []
@@ -538,6 +575,57 @@ class SoundTest(unittest.TestCase):
             sound.Engine, sound.PAUSE, sound.os.nice, sound.find_kodi = real[:4]
             signal.signal(signal.SIGTERM, real[4])
             signal.signal(signal.SIGHUP, real[5])
+
+    def test_its_folder_goes_away(self):
+        """Started in the add-on's folder, as the README says, and then there's an update: it works somewhere else, where
+        Deno starts, too. A folder given as seen from there is still found, and the next command finds itself where it was"""
+        self.video("BAND - Song", tags=("-metadata", "comment=https://youtu.be/right_right"))
+        addon, seen = os.path.join(self.data, "addon", "lib"), []
+        os.makedirs(addon)
+
+        class Updated(FakeEngine):
+            def __init__(self, *_, **__):
+                pass
+
+            def ready(self):
+                shutil.rmtree(addon)
+                return True
+
+            @contextlib.contextmanager
+            def using_ytdlp(self):
+                seen.append(subprocess.run([sys.executable, "-c", "import os; print(os.getcwd())"], capture_output=True,
+                                           text=True).stdout.strip())
+                yield types.SimpleNamespace(YoutubeDL=FakeYouTube)
+        before = signal.getsignal(signal.SIGTERM), signal.getsignal(signal.SIGHUP), os.getcwd()
+        out = io.StringIO()
+        try:
+            os.chdir(addon)
+            with contextlib.redirect_stdout(out), mock.patch.object(sound, "Engine", Updated), \
+                    mock.patch.object(sound.os, "nice", lambda n: n), mock.patch.object(sound, "find_kodi", lambda folder: None):
+                self.assertEqual(sound.main([os.path.relpath(self.folder), "--data", "../..", "--apply"]), 0, out.getvalue())
+                os.chdir(self.folder)
+                self.assertEqual(sound.main([".", "--data", self.data]), 0)
+                self.assertTrue(os.path.samefile(os.getcwd(), self.folder))
+        finally:
+            os.chdir(before[2])
+            signal.signal(signal.SIGTERM, before[0])
+            signal.signal(signal.SIGHUP, before[1])
+        self.assertIn("1 have more sound now, 0 stayed", out.getvalue())
+        self.assertTrue(seen)
+        self.assertEqual({os.path.realpath(s) for s in seen}, {os.path.realpath(self.data)})
+
+    def test_again_for_some(self):
+        """--again with --match: the others keep what was found out about them"""
+        for name in ("A - Song", "B - Song"):
+            self.video(name)
+        better = self.better()
+        better.look()
+        for name in ("A - Song.mkv", "B - Song.mkv"):
+            better.note(name, premium="YouTube Premium has no better sound for it", kept="not found on YouTube")
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(sound.main([self.folder, "--data", self.data, "--again", "--match", "a - "]), 0)
+        notes = self.better().notes
+        self.assertEqual([{"premium", "kept"} & set(notes[n]) for n in ("A - Song.mkv", "B - Song.mkv")], [set(), {"premium", "kept"}])
 
     def test_stopped_while_it_waits(self):
         """--stop ends it also while there's no connection"""

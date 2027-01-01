@@ -26,6 +26,7 @@ and goes on by itself once that's back. It goes on when the terminal is closed, 
 
 import argparse
 import array
+import contextlib
 import hashlib
 import http.client
 import json
@@ -57,6 +58,7 @@ PLACES = (0.03, 0.25, 0.5, 0.75, 0.96)  # where the sounds are compared, of the 
 AT_MOST = 1.0  # seconds one may start before the other
 ALIKE, ALIKE_MOSTLY = 0.88, 0.95  # how alike they have to be: in every place, and in the middle of them
 IN_STEP = 0.030  # seconds nobody notices
+SAME_TIME = 0.0021  # seconds a picture may move by: Matroska's rounding
 PAUSE = 6  # seconds between videos, so YouTube doesn't mind
 VIDEO_ID = re.compile(r"(?:youtube\.com/(?:watch\?(?:.*&)?v=|shorts/|embed/|live/)|youtu\.be/)([\w-]{11})")
 ID_IN_NFO = re.compile(r'<uniqueid\b[^>]*\btype="youtube"[^>]*>\s*([\w-]{11})\s*</uniqueid>')
@@ -71,6 +73,7 @@ LOOK_AGAIN = 60  # seconds between looks whether the connection is back
 STILL_GONE = 3600  # seconds after which it says once more that it's waiting
 ENOUGH = 3  # videos in a row that YouTube didn't give, though it answers
 BREAK = 1800  # seconds it takes then
+LONG_BREAK = 6 * 3600  # and when that's because yt-dlp can't solve YouTube's puzzle: a newer one can, usually within days
 BUSY = re.compile(r"not a bot|try again later|too many requests|HTTP Error 429|rate.?limit", re.I)
 
 
@@ -86,8 +89,35 @@ class NoConnection(Exception):
     """It didn't come through: nothing about this video, which is tried again"""
 
 
+class Incomplete(NoConnection):
+    """YouTube's answer wasn't all there is (see premium.Incomplete): nothing about this video, either"""
+
+
+class Ear(object):
+    """yt-dlp's log, listened to for what makes an answer incomplete"""
+
+    def __init__(self, logger):
+        self.logger, self.unsolved = logger, False
+
+    def warning(self, message):
+        self.unsolved = self.unsolved or bool(premium.UNSOLVED.search(message))
+        if self.logger:
+            self.logger.warning(message)
+
+    def error(self, message):
+        if self.logger:
+            self.logger.error(message)
+
+    def debug(self, message):
+        pass
+
+    info = debug
+
+
 def what_youtube_said(e):
     """What yt-dlp raised, as the Problem or NoConnection it is"""
+    if isinstance(e, premium.Incomplete):
+        return Incomplete("YouTube: %s" % e)
     message = str(e).replace("ERROR: ", "").split("\n")[0]
     gone = OFFLINE.search(message) and not REFUSED.search(message)
     return (NoConnection if gone else Problem)("YouTube: %s" % message[:200])
@@ -186,12 +216,26 @@ class Sounds(object):
         return alike, sorted(s for _, s in found)[len(found) // 2]
 
     def picture(self, path):
-        """A sum over the size and time of every packet of the picture, subtitles and attachments aside"""
+        """The time and size of every packet of the picture, subtitles and attachments aside"""
         r = subprocess.run([self.ffprobe, "-v", "error", "-select_streams", "v:0", "-show_entries",
                             "packet=pts_time,size", "-of", "csv=p=0", path], capture_output=True, timeout=600)
         if r.returncode != 0 or not r.stdout:
             raise Problem("ffprobe can't read the picture")
-        return hashlib.sha256(r.stdout).hexdigest()
+        return r.stdout.decode("ascii", "replace").split()
+
+    def picture_changed(self, before, after):
+        """Where the picture of these two files isn't the same, or None. Matroska's times are whole milliseconds, and
+        ffmpeg moves one by that when two are the same: nobody sees that, and it's still the same picture"""
+        a, b = self.picture(before), self.picture(after)
+        if len(a) != len(b):
+            return "%d frames instead of %d" % (len(b), len(a))
+        for i, (x, y) in enumerate(zip(a, b)):
+            if x != y:
+                (x_time, x_size), (y_time, y_size) = x.split(",")[:2], y.split(",")[:2]
+                x_time, y_time = saver._f(x_time), saver._f(y_time)
+                if x_size != y_size or None in (x_time, y_time) or abs(x_time - y_time) > SAME_TIME:
+                    return "frame %d: %s instead of %s" % (i + 1, y, x)
+        return None
 
     def run(self, args):
         r = subprocess.run([self.ffmpeg, "-hide_banner", "-nostdin", "-y", "-v", "error"] + args,
@@ -202,8 +246,9 @@ class Sounds(object):
     def replace(self, video, sound, out, later, about, tags=None):
         """video with this sound instead of its own, everything else as it is. later: seconds the sound is moved by"""
         # copyts: every packet keeps its time. Otherwise ffmpeg lets each file start at 0, and the picture moves when it
-        # isn't the first thing in there. Sound from before the start is left out, for the same reason
-        args = ["-copyts", "-i", video, "-itsoffset", "%.6f" % later, "-i", sound, "-map", "0:v", "-map", "1:a:0",
+        # isn't the first thing in there. Sound from before the start is left out, for the same reason. copyinkf: also what
+        # comes before the first keyframe, in videos that were cut somewhere
+        args = ["-copyts", "-i", video, "-itsoffset", "%.6f" % later, "-i", sound, "-map", "0:v", "-map", "1:a:0", "-copyinkf:v",
                 "-map", "0:s?", "-map", "0:t?", "-c", "copy", "-copypriorss:a", "0", "-map_metadata", "0",
                 "-map_chapters", "0"]
         for key in ("language", "title"):
@@ -345,12 +390,15 @@ def write_nfo_id(path, video_id):
 class YouTube(object):
     def __init__(self, engine, ffmpeg):
         self.engine, self.ffmpeg = engine, ffmpeg
+        self.unsolved = False  # whether the last sound() may not be its best one
 
     def _ask(self, options, what, download=False, info=None):
+        ear = Ear(None)
         try:
             with self.engine.using_ytdlp() as module:
-                with module.YoutubeDL(self.engine.options(retries=5, ffmpeg_location=os.path.dirname(self.ffmpeg),
-                                                          **options)) as ydl:
+                options = self.engine.options(retries=5, ffmpeg_location=os.path.dirname(self.ffmpeg), **options)
+                ear.logger = options.get("logger")
+                with module.YoutubeDL(dict(options, logger=ear)) as ydl:
                     if info is not None:
                         return ydl.process_ie_result(info, download=download)
                     return ydl.extract_info(what, download=download)
@@ -360,7 +408,9 @@ class YouTube(object):
             message = str(e).replace("ERROR: ", "").split("\n")[0]
             if BUSY.search(message):
                 raise Stop("YouTube wants a break: %s" % message[:200])
-            raise what_youtube_said(e)
+            raise what_youtube_said(premium.Incomplete() if ear.unsolved and not OFFLINE.search(message) else e)
+        finally:
+            self.unsolved = self.unsolved or ear.unsolved
 
     def there(self):
         """Whether it can be reached; asked without yt-dlp and any login"""
@@ -388,6 +438,7 @@ class YouTube(object):
 
     def sound(self, video_id, folder):
         """The file with its best sound"""
+        self.unsolved = False
         url = "https://www.youtube.com/watch?v=" + video_id
         options = {"format": "ba[format_id!*=drc][audio_channels<=?2]/ba[format_id!*=drc]/ba", "format_sort": ["br"], "outtmpl": {"default": os.path.join(folder, video_id + ".%(ext)s")},
                    "overwrites": True}
@@ -497,7 +548,12 @@ class Better(object):
         try:
             video_id, sound, alike, shift = self._find(name, path, about, work)
             self.note(name, id=video_id)
-            return self._put(name, path, about, video_id, sound, shift)
+            try:
+                return self._put(name, path, about, video_id, sound, shift)
+            except Problem:
+                if self.youtube.unsolved:
+                    raise what_youtube_said(premium.Incomplete())
+                raise
         finally:
             shutil.rmtree(work, ignore_errors=True)
 
@@ -653,9 +709,10 @@ class Better(object):
                  "the .nfo when it adds them." % missing if missing else ""))
 
     def _check(self, path, out, about):
-        """The picture is the same to the byte, and the new sound is in step with the old one"""
-        if self.sounds.picture(path) != self.sounds.picture(out):
-            raise Problem("the picture would have changed; left alone")
+        """The picture is the same, and the new sound is in step with the old one"""
+        changed = self.sounds.picture_changed(path, out)
+        if changed:
+            raise Problem("the picture would have changed (%s); left alone" % changed)
         after = self.sounds.about(out)
         if after["tracks"] != 1 or after["pictures"] != about["pictures"]:
             raise Problem("something would have got lost; left alone")
@@ -725,9 +782,12 @@ class Better(object):
                         names.append(name)
                         self.say(head + "%s; once more at the end" % e)
                     if lost >= ENOUGH and i + 1 < len(names):
-                        self.say("  %d in a row didn't come through, though YouTube answers. It goes on at %s." % (
-                            lost, time.strftime("%H:%M", time.localtime(time.time() + BREAK))))
-                        time.sleep(BREAK)
+                        pause = LONG_BREAK if isinstance(e, Incomplete) else BREAK
+                        self.say("  %d in a row didn't come through, though YouTube answers. %sIt goes on at %s." % (
+                            lost, "That takes a newer yt-dlp, which usually comes within days; casting a video to Kodi makes it "
+                            "look for one. " if pause == LONG_BREAK else "",
+                            time.strftime("%H:%M", time.localtime(time.time() + pause))))
+                        time.sleep(pause)
                         lost = 0
                 else:
                     refused, lost = refused + 1 if asked and re.search(PAGES, str(e), re.I) else 0, 0
@@ -845,6 +905,23 @@ class Alone(object):
             pass
 
 
+@contextlib.contextmanager
+def working_in(folder):
+    """A run takes days, and it's often started in the add-on's own folder, which an update takes away. Deno doesn't
+    start in a folder that's gone, and without it yt-dlp doesn't see what YouTube has"""
+    try:
+        before = os.getcwd()
+    except OSError:  # it's gone already
+        before = None
+    os.chdir(folder)
+    try:
+        yield
+    finally:
+        if before:
+            with contextlib.suppress(OSError):
+                os.chdir(before)
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="python3 -m ytcast_ytdlp.sound", formatter_class=argparse.RawDescriptionHelpFormatter,
                                 description=__doc__)
@@ -865,9 +942,16 @@ def main(argv=None):
     args = p.parse_args(argv)
 
     home = kodi_home()
-    data = args.data or (os.path.join(home, "userdata", "addon_data", ADDON) if home
-                         else os.path.join(os.path.expanduser("~"), ".cache", "ytcast-sound"))
+    data = os.path.abspath(args.data) if args.data else os.path.join(home, "userdata", "addon_data", ADDON) if home \
+        else os.path.join(os.path.expanduser("~"), ".cache", "ytcast-sound")
     os.makedirs(data, exist_ok=True)
+    args.folder = os.path.abspath(args.folder)
+    with working_in(data):
+        return run(args, home, data)
+
+
+def run(args, home, data):
+    """main, once it's clear where everything is"""
     log = os.path.join(data, "sound.log")
 
     def say(message):
@@ -897,7 +981,7 @@ def main(argv=None):
     if busy:
         print("It's running already. How far it is: tail -f %s\nTo stop it: the same command with --stop" % log)
         return 1
-    folder = os.path.abspath(args.folder)
+    folder = args.folder
     if not os.path.isdir(folder):
         print("There's no folder %s" % folder)
         return 2
@@ -925,9 +1009,9 @@ def main(argv=None):
             say("%d put back." % better.undo())
             return 0
         if args.again:
-            for known in better.notes.values():
+            for name in better.files():  # only those it's about: see --match
                 for key in ("kept", "back", "nolink", "premium"):
-                    known.pop(key, None)
+                    (better.notes.get(name) or {}).pop(key, None)
 
         def progress(i, n):
             if sys.stdout.isatty():
