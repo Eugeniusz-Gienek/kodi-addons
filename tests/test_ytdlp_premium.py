@@ -13,6 +13,7 @@ import sys
 import tempfile
 import types
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "script.module.ytcast.ytdlp", "lib"))
@@ -349,6 +350,10 @@ class CollectionTest(PremiumCase):
         FakeYouTube.videos = {i: {"file": self.at(f), "codec": "opus", "abr": 130, "duration": SECONDS}
                               for i, f in (("right_right", "774.webm"), ("another_one", "wrong.webm"))}
         FakeYouTube.found, FakeYouTube.asked, FakeYouTube.fail = ["another_one", "right_right"], [], None
+        FakeYouTube.broken = {}
+        there = mock.patch.object(sound.YouTube, "there", lambda _: True)  # nobody asks the real one here
+        there.start()
+        self.addCleanup(there.stop)
 
     def video(self, name, video_id=None, codec=("copy",)):
         path = os.path.join(self.folder, name + ".mkv")
@@ -418,6 +423,25 @@ class CollectionTest(PremiumCase):
         with self.assertRaisesRegex(sound.Stop, "youtube_login.py"):
             self.go()
         self.assertEqual(len(FakeYtdlp.asked), 2)
+
+    def test_the_connection_goes_away(self):
+        """However long that is, the account is asked once more when it's back, not every minute; the login stays as it is"""
+        login = self.login()
+        self.video("A - Known", "right_right")
+        FakeYtdlp.fail = ("ERROR: [youtube] right_right: Unable to download API page: HTTPSConnection(host='music.youtube.com', "
+                          "port=443): Failed to resolve 'music.youtube.com' ([Errno -2] Name or service not known)")
+        looks = []
+
+        def there(_):
+            looks.append(1)
+            if len(looks) >= 300:
+                FakeYtdlp.fail = None
+            return len(looks) >= 300
+        with mock.patch.object(sound.YouTube, "there", there), mock.patch.object(sound, "LOOK_AGAIN", 0):
+            self.assertEqual(self.go(), (1, 0), self.said)
+        self.assertEqual(len(FakeYtdlp.asked), 2)
+        self.assertEqual((login.state()["today"], login.state()["trouble"]), (2, None))
+        self.assertIn("A - Known.mkv: AAC", self.said[-1])
 
     def test_enough_for_today(self):
         """After a hundred it waits for tomorrow, and says so"""

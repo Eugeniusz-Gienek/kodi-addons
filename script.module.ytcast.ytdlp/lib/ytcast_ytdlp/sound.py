@@ -21,12 +21,13 @@ taken; the picture isn't touched, and the old sound stays in .originals/sound in
 isn't replaced by its Opus of about as much: that has more highs, but long pure tones can sound worse in it.
 
 With --premium the account is asked for one song every few minutes and at most a hundred a day, and only for the sound;
-searching goes without it. When YouTube wants to check who's there, it stops and says so. It goes on when the terminal is
-closed, and started again, where it stopped."""
+searching goes without it. When YouTube wants to check who's there, it stops and says so. Without a connection it waits,
+and goes on by itself once that's back. It goes on when the terminal is closed, and started again, where it stopped."""
 
 import argparse
 import array
 import hashlib
+import http.client
 import json
 import math
 import operator
@@ -40,6 +41,8 @@ import sys
 import tempfile
 import time
 import unicodedata
+import urllib.error
+import urllib.request
 import xml.etree.ElementTree as ET
 
 from . import premium, saver
@@ -58,9 +61,16 @@ PAUSE = 6  # seconds between videos, so YouTube doesn't mind
 VIDEO_ID = re.compile(r"(?:youtube\.com/(?:watch\?(?:.*&)?v=|shorts/|embed/|live/)|youtu\.be/)([\w-]{11})")
 ID_IN_NFO = re.compile(r'<uniqueid\b[^>]*\btype="youtube"[^>]*>\s*([\w-]{11})\s*</uniqueid>')
 ID_IN_NAME = re.compile(r"\[([\w-]{11})\]$")
-OFFLINE = re.compile(r"urlopen error|timed out|name resolution|connection (?:refused|reset)|unreachable|"
-                     r"Unable to (?:connect|download (?:API|web)\s?page)|TransportError", re.I)
-OFFLINE_ENOUGH = 3  # videos in a row that YouTube couldn't be reached for
+PAGES = r"Unable to (?:connect|download (?:API|web)\s?page)"
+OFFLINE = re.compile(r"urlopen error|timed out|name resolution|name or service not known|no address associated|no route to host|"
+                     r"connection (?:refused|reset|aborted)|unreachable|remote end closed|TransportError|HTTP Error 5\d\d|" + PAGES,
+                     re.I)
+REFUSED = re.compile(r"HTTP Error 4\d\d", re.I)  # it answers, but not with what was asked for
+HELLO = "https://www.youtube.com/generate_204"  # an empty answer, to see whether YouTube can be reached
+LOOK_AGAIN = 60  # seconds between looks whether the connection is back
+STILL_GONE = 3600  # seconds after which it says once more that it's waiting
+ENOUGH = 3  # videos in a row that YouTube didn't give, though it answers
+BREAK = 1800  # seconds it takes then
 BUSY = re.compile(r"not a bot|try again later|too many requests|HTTP Error 429|rate.?limit", re.I)
 
 
@@ -70,6 +80,17 @@ class Problem(Exception):
 
 class Stop(Exception):
     """Why it makes no sense to go on now"""
+
+
+class NoConnection(Exception):
+    """It didn't come through: nothing about this video, which is tried again"""
+
+
+def what_youtube_said(e):
+    """What yt-dlp raised, as the Problem or NoConnection it is"""
+    message = str(e).replace("ERROR: ", "").split("\n")[0]
+    gone = OFFLINE.search(message) and not REFUSED.search(message)
+    return (NoConnection if gone else Problem)("YouTube: %s" % message[:200])
 
 
 # ------------------------------------------------------------- the sound --
@@ -336,10 +357,20 @@ class YouTube(object):
         except EngineError as e:
             raise Stop("yt-dlp isn't ready: %s" % e)
         except Exception as e:
-            message = str(e).replace("ERROR: ", "").split("\n")[0][:200]
+            message = str(e).replace("ERROR: ", "").split("\n")[0]
             if BUSY.search(message):
-                raise Stop("YouTube wants a break: %s" % message)
-            raise Problem("YouTube: %s" % message)
+                raise Stop("YouTube wants a break: %s" % message[:200])
+            raise what_youtube_said(e)
+
+    def there(self):
+        """Whether it can be reached; asked without yt-dlp and any login"""
+        try:
+            with urllib.request.urlopen(HELLO, timeout=15):
+                return True
+        except urllib.error.HTTPError as e:
+            return e.code < 500  # whatever it says, it's there
+        except (OSError, http.client.HTTPException):
+            return False
 
     def search(self, name, duration, artists=()):
         """The ids of videos of this length: from the artist's own channel first, then those naming the artist, then
@@ -532,7 +563,7 @@ class Better(object):
         except (Problem, Stop):
             raise
         except Exception as e:
-            raise Problem("YouTube: %s" % str(e).replace("ERROR: ", "").split("\n")[0][:200])
+            raise what_youtube_said(e)
 
     def wait_turn(self):
         """Not too often: the account is somebody's"""
@@ -642,32 +673,75 @@ class Better(object):
 
     # --- all of them
 
+    def wait_for_youtube(self):
+        """Until the connection is back: the seconds that took, or None when it's there. A run takes days, and the
+        connection may be gone for a while in them"""
+        if self.youtube.there():
+            return None
+        since = told = time.monotonic()
+        self.say("  No connection to YouTube. It looks every minute and goes on by itself once it's back. If other devices "
+                 "are online, this machine's network or its DNS server needs a look.")
+        while True:
+            time.sleep(LOOK_AGAIN)
+            now = time.monotonic()
+            if self.youtube.there():
+                self.say("  YouTube is there again after %s, it goes on." % clock(max(60, now - since)))
+                return now - since
+            if now - told >= STILL_GONE:
+                self.say("  Still no connection to YouTube, for %s now. It keeps looking." % clock(now - since))
+                told = now
+
     def apply(self, names, limit=0, what=None, mark="kept"):
         """what: improve, or find_link; mark: how those are noted that it needn't be tried with again"""
         what = what or self.improve
-        done = kept = offline = 0
+        names, later = list(names), set()  # later: those that come once more at the end
+        done = kept = refused = lost = tries = i = 0
         started = time.time()
-        for i, name in enumerate(names):
-            if limit and done >= limit:
-                break
+        while i < len(names) and not (limit and done >= limit):
+            name = names[i]
             left = (time.time() - started) / i * (len(names) - i) if i > 4 and not limit and mark != "premium" else 0
             head = "[%d/%d%s] %s: " % (i + 1, len(names), ", about %s left" % clock(left) if left > 60 else "", name)
             self.youtube.engine.refresh()
             try:
                 self.say(head + what(name))
                 done += 1
-                offline = 0
-            except Problem as e:
-                offline = offline + 1 if str(e).startswith("YouTube:") and OFFLINE.search(str(e)) else 0
-                kept += 1
-                if str(e).startswith("YouTube:") or str(e).startswith("ffmpeg"):
-                    self.say(head + "%s; next time again" % e)
-                    if offline >= OFFLINE_ENOUGH:
-                        raise Stop("YouTube can't be reached from here; check this machine's connection")
+                refused = lost = 0
+            except (NoConnection, Problem) as e:
+                asked = str(e).startswith("YouTube:")
+                waited = self.wait_for_youtube() if asked else None
+                if waited is not None or isinstance(e, NoConnection) and not tries:
+                    # The same video once more, also when the connection was only gone for a moment
+                    started += waited or 0
+                    tries = 0 if waited is not None else 1
+                    time.sleep(self.pause)
+                    continue
+                if isinstance(e, NoConnection):
+                    refused, lost = 0, lost + 1
+                    if name in later:
+                        kept += 1
+                        self.say(head + "%s; next time again" % e)
+                    else:
+                        later.add(name)
+                        names.append(name)
+                        self.say(head + "%s; once more at the end" % e)
+                    if lost >= ENOUGH and i + 1 < len(names):
+                        self.say("  %d in a row didn't come through, though YouTube answers. It goes on at %s." % (
+                            lost, time.strftime("%H:%M", time.localtime(time.time() + BREAK))))
+                        time.sleep(BREAK)
+                        lost = 0
                 else:
-                    self.note(name, **{mark: str(e)})
-                    self.say(head + ("no link, %s" if mark == "nolink" else "stays as it is, %s") % e)
-            if i + 1 < len(names) and not (limit and done >= limit):
+                    refused, lost = refused + 1 if asked and re.search(PAGES, str(e), re.I) else 0, 0
+                    kept += 1
+                    if asked or str(e).startswith("ffmpeg"):
+                        self.say(head + "%s; next time again" % e)
+                        if refused >= ENOUGH:
+                            raise Stop("YouTube answers, but refused %d videos in a row; it's better to leave it alone for "
+                                       "some hours" % refused)
+                    else:
+                        self.note(name, **{mark: str(e)})
+                        self.say(head + ("no link, %s" if mark == "nolink" else "stays as it is, %s") % e)
+            i, tries = i + 1, 0
+            if i < len(names) and not (limit and done >= limit):
                 time.sleep(self.pause)
         return done, kept
 

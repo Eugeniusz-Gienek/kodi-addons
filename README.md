@@ -229,7 +229,8 @@ python3 -m ytcast_ytdlp.sound /path/to/the/videos --apply --links
   folder, and `--undo` puts it back. (For YouTube Premium's sound, see below.) YouTube's usual AAC (about 128k) isn't replaced by its Opus of about as much: it
   has more highs, but long pure tones can sound worse in it
 - folders inside only with `--subfolders`. A big collection takes hours. It goes on when the terminal is closed, and
-  started again it goes on where it stopped (`--stop` stops it). When YouTube wants a break, it says so
+  started again it goes on where it stopped (`--stop` stops it). When the connection is gone, it waits and goes on by
+  itself once that's back. When YouTube wants a break, it says so
 
 **YouTube Premium's sound and picture:** YouTube gives its Premium members a better sound (about 256k instead of 128k),
 and of videos that aren't there in more than 1080p sometimes a better 1080p picture. Saved videos can have both, with your

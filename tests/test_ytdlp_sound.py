@@ -14,9 +14,12 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import types
 import unittest
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "script.module.ytcast.ytdlp", "lib"))
 from ytcast_ytdlp import saver, sound  # noqa: E402
@@ -56,8 +59,9 @@ def ff(*args, **kw):
 
 
 class FakeYouTube(object):
-    """What sound.py uses of yt-dlp. videos: {id: dict(file=, codec=, abr=, duration=, about=)}"""
-    videos, found, asked, fail = {}, [], [], None
+    """What sound.py uses of yt-dlp. videos: {id: dict(file=, codec=, abr=, duration=, about=)}; fail: what everything
+    raises, broken: {part of what's asked for: what that raises}"""
+    videos, found, asked, fail, broken = {}, [], [], None, {}
 
     def __init__(self, options):
         self.options = options
@@ -72,6 +76,9 @@ class FakeYouTube(object):
         FakeYouTube.asked.append(what)
         if self.fail:
             raise RuntimeError(self.fail)
+        for part, message in self.broken.items():
+            if part in what:
+                raise RuntimeError(message)
         if what.startswith("ytsearch"):
             return {"entries": [dict({"id": i, "duration": self.videos[i]["duration"]}, **self.videos[i].get("about", {}))
                                 for i in self.found]}
@@ -158,6 +165,11 @@ class SoundTest(unittest.TestCase):
         self.folder, self.data = tempfile.mkdtemp(), tempfile.mkdtemp()
         self.said = []
         FakeYouTube.videos, FakeYouTube.found, FakeYouTube.asked, FakeYouTube.fail = {}, [], [], None
+        FakeYouTube.broken = {}
+        # Nobody asks the real one here
+        there = mock.patch.object(sound.YouTube, "there", lambda _: True)
+        there.start()
+        self.addCleanup(there.stop)
         for name, video_id in (("right", "right_right"), ("another", "another_one"), ("karaoke", "karaoke_one"),
                                ("later", "later_later"), ("sooner", "sooner_soon"), ("recut", "recut_recut"),
                                ("thin", "thin_thin_t")):
@@ -354,16 +366,115 @@ class SoundTest(unittest.TestCase):
         FakeYouTube.found, FakeYouTube.fail = ["right_right"], "ERROR: [youtube] x: Sign in to confirm you're not a bot"
         with self.assertRaises(sound.Stop):
             self.go()
-        # Without a connection it doesn't try all of them, either
-        for i in range(4):
-            self.video("BAND - Another %d" % i)
-        FakeYouTube.fail = "ERROR: query: Unable to download API page: <urlopen error [Errno -3] Temporary failure>"
+        # Nor does it go through all of them when YouTube answers, but refuses
+        FakeYouTube.fail = "ERROR: query: Unable to download API page: HTTP Error 403: Forbidden"
         self.said.clear()
-        with self.assertRaisesRegex(sound.Stop, "can't be reached"):
-            self.go()
+        with self.assertRaisesRegex(sound.Stop, "refused 3 videos in a row"):
+            self.search_for(["BAND - Another %d.mkv" % i for i in range(5)])
         self.assertEqual(len([s for s in self.said if "next time again" in s]), 3)
         FakeYouTube.fail = None
-        self.assertEqual(self.go(), (5, 0), self.said)
+        self.assertEqual(self.go(), (1, 0), self.said)
+
+    def outage(self, looks, since=""):
+        """There's no connection from the video with this in its name on, and it's back at that look"""
+        FakeYouTube.broken = {since: 'ERROR: query "Band Song" page 1: Unable to download API page: [Errno -2] Name or service '
+                                     "not known (caused by TransportError('[Errno -2] Name or service not known'))"}
+        left = [looks]
+
+        def there(_):
+            left[0] -= 1
+            if left[0] <= 0:
+                FakeYouTube.broken = {}
+            return left[0] <= 0
+        return mock.patch.object(sound.YouTube, "there", there)
+
+    def search_for(self, names, **more):
+        """A run over these that only searches, without ffmpeg"""
+        better = self.better()
+        return better.apply(names, what=lambda name: "found %s" % better.youtube.search(name, SECONDS)[0], **more)
+
+    def test_the_connection_goes_away(self):
+        """A run takes days: without a connection it waits, however long that is, and goes on with the same video"""
+        FakeYouTube.found = ["right_right"]
+        names = ["BAND - Song %d.mkv" % i for i in range(5)]
+        with self.outage(looks=40, since=names[1]), mock.patch.multiple(sound, LOOK_AGAIN=0, STILL_GONE=1e9):
+            self.assertEqual(self.search_for(names), (5, 0), self.said)
+        self.assertEqual([s.split("]")[0] for s in self.said], ["[1/5", "  No connection to YouTube. It looks every minute and "
+                         "goes on by itself once it's back. If other devices are online, this machine's network or its DNS server "
+                         "needs a look.", "  YouTube is there again after 1 min, it goes on.", "[2/5", "[3/5", "[4/5", "[5/5"])
+        self.assertEqual(FakeYouTube.asked.count("ytsearch15:" + names[1]), 2)
+        # While it's waiting, it says so now and then
+        self.said.clear()
+        with self.outage(looks=4), mock.patch.multiple(sound, LOOK_AGAIN=0, STILL_GONE=0):
+            self.assertEqual(self.search_for(names), (5, 0), self.said)
+        self.assertEqual(len([s for s in self.said if "Still no connection" in s]), 2, self.said)
+
+    def test_gone_while_it_was_found(self):
+        """The connection goes between two candidates: the next one isn't the wrong recording for good because of that"""
+        self.video("BAND - Song", tags=("-metadata", "comment=https://youtu.be/right_right"))
+        FakeYouTube.found = ["another_one"]
+        FakeYouTube.broken = {"v=right_right": "ERROR: [youtube] right_right: Unable to download webpage: The read operation timed out"}
+
+        def there(_):
+            FakeYouTube.broken = {}
+            return True  # it was only gone for a moment
+        with mock.patch.object(sound.YouTube, "there", there):
+            self.assertEqual(self.go(), (1, 0), self.said)
+        self.assertNotIn("ytsearch15:Band Song", FakeYouTube.asked)
+
+    def test_one_that_doesnt_come_through(self):
+        """YouTube is there, but one video times out: the others go on, it comes once more at the end, and isn't noted as
+        one that nothing better was found for"""
+        FakeYouTube.found = ["right_right"]
+        FakeYouTube.broken = {"B - Song": "ERROR: [youtube] sooner_soon: The read operation timed out"}
+        self.assertEqual(self.search_for(["A - Song.mkv", "B - Song.mkv", "C - Song.mkv"]), (2, 1), self.said)
+        self.assertEqual([s.split("]")[0] for s in self.said], ["[1/3", "[2/3", "[3/4", "[4/4"])
+        self.assertIn("once more at the end", self.said[1])
+        self.assertIn("B - Song.mkv: YouTube: [youtube] sooner_soon: The read operation timed out; next time again", self.said[3])
+        self.assertEqual(self.better().notes, {})
+
+    def test_three_that_dont_come_through(self):
+        """Then it's YouTube rather than the videos: a break, and after all the others they get another chance"""
+        FakeYouTube.found = ["right_right"]
+        FakeYouTube.fail = "ERROR: query: Unable to download API page: HTTP Error 503: Service Unavailable"
+        slept = []
+
+        def sleep(seconds):
+            slept.append(seconds)
+            if seconds == sound.BREAK:
+                FakeYouTube.fail = None
+        with mock.patch.object(sound.time, "sleep", sleep):
+            self.assertEqual(self.search_for(["BAND - Song %d.mkv" % i for i in range(4)]), (4, 0), self.said)
+        self.assertEqual(slept.count(sound.BREAK), 1)
+        self.assertEqual(len([s for s in self.said if "3 in a row didn't come through" in s]), 1)
+
+    def test_there(self):
+        """Any answer will do, except that it has a problem itself"""
+        codes = []
+
+        class Answer(BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(codes[0])
+                self.end_headers()
+
+            def log_message(self, *args):
+                pass
+        server = HTTPServer(("127.0.0.1", 0), Answer)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        mock.patch.stopall()
+        youtube = sound.YouTube(FakeEngine(), TOOLS[0])
+        try:
+            with mock.patch.object(sound, "HELLO", "http://127.0.0.1:%d/generate_204" % server.server_port):
+                for code, there in ((204, True), (404, True), (503, False)):
+                    codes[:] = [code]
+                    self.assertEqual(youtube.there(), there, code)
+                server.shutdown()
+                server.server_close()
+                self.assertFalse(youtube.there())
+            with mock.patch.object(sound, "HELLO", "http://nowhere.invalid/"):
+                self.assertFalse(youtube.there())
+        finally:
+            server.server_close()
 
     def test_main_only_looks(self):
         """Without --apply nothing changes, and it says how to go on"""
@@ -427,6 +538,34 @@ class SoundTest(unittest.TestCase):
             sound.Engine, sound.PAUSE, sound.os.nice, sound.find_kodi = real[:4]
             signal.signal(signal.SIGTERM, real[4])
             signal.signal(signal.SIGHUP, real[5])
+
+    def test_stopped_while_it_waits(self):
+        """--stop ends it also while there's no connection"""
+        self.video("BAND - Song", tags=("-metadata", "comment=https://youtu.be/right_right"))
+
+        class Ready(FakeEngine):
+            def __init__(self, *_, **__):
+                pass
+
+            def ready(self):
+                return True
+        before = signal.getsignal(signal.SIGTERM), signal.getsignal(signal.SIGHUP)
+        out = io.StringIO()
+        timer = threading.Timer(3, lambda: os.kill(os.getpid(), signal.SIGTERM))
+        try:
+            with self.outage(looks=10 ** 9), contextlib.redirect_stdout(out), mock.patch.object(sound, "Engine", Ready), \
+                    mock.patch.object(sound.os, "nice", lambda n: n), mock.patch.object(sound, "find_kodi", lambda folder: None):
+                timer.start()
+                began = time.monotonic()
+                self.assertEqual(sound.main([self.folder, "--data", self.data, "--apply"]), 0)
+                self.assertLess(time.monotonic() - began, 30)
+        finally:
+            timer.cancel()
+            signal.signal(signal.SIGTERM, before[0])
+            signal.signal(signal.SIGHUP, before[1])
+        self.assertIn("No connection to YouTube", out.getvalue())
+        self.assertIn("Stopped. The same command goes on from here.", out.getvalue())
+        self.assertNotIn("sound.pid", os.listdir(self.data))
 
     def busy(self):
         """Something that looks like one at work"""
