@@ -485,6 +485,40 @@ class SoundTest(unittest.TestCase):
             self.assertEqual(s.picture_changed("a", "c"), "frame 2: 0.060000,50 instead of 0.040000,50")
             self.assertIsNone(s.picture_changed("a", "d"))
 
+    def test_tangled_pictures(self):
+        """H.264 with its frames in a more tangled order than its header says: ffmpeg shows some of them later when it copies
+        them. They stay where they are, also when the old sound comes back"""
+        for name, order, seconds in (("a", "bframes=1:b-pyramid=none:keyint=25:b-adapt=0", 2),
+                                     ("b", "bframes=7:b-pyramid=normal:keyint=100:b-adapt=0:ref=5", SECONDS - 2)):
+            ff("-f", "lavfi", "-i", "testsrc2=s=320x180:r=25:d=%d,noise=alls=20:allf=t" % seconds, "-c:v", "libx264", "-x264-params",
+               order, os.path.join(self.data, name + ".mkv"))
+        with open(os.path.join(self.data, "list"), "w") as f:
+            f.write("file a.mkv\nfile b.mkv\n")
+        path = os.path.join(self.folder, "BAND - Song.mkv")
+        ff("-f", "concat", "-i", os.path.join(self.data, "list"), "-i", self.at("old.m4a"), "-map", "0:v", "-map", "1:a", "-c", "copy",
+           "-bsf:v", "setts=pts=PTS:dts=DTS-1/TB", "-metadata", "comment=https://youtu.be/right_right", path)
+        s = sound.Sounds(*TOOLS)
+        before, out = s.picture(path), os.path.join(self.data, "out.mkv")
+        s.replace(path, self.at("right.webm"), out, 0, s.about(path))
+        self.assertRegex(s.picture_changed(path, out), r"^frame \d+: [\d.]+,(\d+) instead of [\d.]+,\1$")
+        self.assertEqual(self.go(), (1, 0), self.said)
+        self.assertEqual(s.picture(path), before)
+        self.assertEqual(self.better().undo(), 1, self.said)
+        self.assertEqual(s.picture(path), before)
+        # With an ffmpeg that can't help it, it's left alone, and says where
+        whole = open(path, "rb").read()
+        better, real = self.better(), sound.Sounds.replace
+
+        def replace(this, *args, early=False, **more):
+            if early:
+                raise sound.Problem("ffmpeg: Unknown bitstream filter setts")
+            return real(this, *args, **more)
+        better.notes.clear()
+        with mock.patch.object(sound.Sounds, "replace", replace):
+            self.assertEqual(self.go(better), (0, 1), self.said)
+        self.assertRegex(self.said[-1], r"the picture would have changed \(frame \d+: ")
+        self.assertEqual(open(path, "rb").read(), whole)
+
     def test_there(self):
         """Any answer will do, except that it has a problem itself"""
         codes = []

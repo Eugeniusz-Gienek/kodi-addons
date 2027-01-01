@@ -243,8 +243,9 @@ class Sounds(object):
         if r.returncode != 0:
             raise Problem("ffmpeg: %s" % r.stderr.strip()[-300:])
 
-    def replace(self, video, sound, out, later, about, tags=None):
-        """video with this sound instead of its own, everything else as it is. later: seconds the sound is moved by"""
+    def replace(self, video, sound, out, later, about, tags=None, early=False):
+        """video with this sound instead of its own, everything else as it is. later: seconds the sound is moved by. early:
+        see Better._make"""
         # copyts: every packet keeps its time. Otherwise ffmpeg lets each file start at 0, and the picture moves when it
         # isn't the first thing in there. Sound from before the start is left out, for the same reason. copyinkf: also what
         # comes before the first keyframe, in videos that were cut somewhere
@@ -255,6 +256,8 @@ class Sounds(object):
             args += ["-metadata:s:a:0", "%s=%s" % (key, about.get(key) or "")]
         for key, value in (tags or {}).items():
             args += ["-metadata", "%s=%s" % (key, value)]
+        if early:
+            args += ["-bsf:v", "setts=pts=PTS:dts=DTS-1/TB"]
         self.run(args + ["-disposition:a:0", "default", "-max_muxing_queue_size", "4096", "-f",
                          "webm" if video.lower().endswith(".webm") else "matroska", out])
 
@@ -566,8 +569,7 @@ class Better(object):
         try:
             tags = {} if tagged_id(about["tags"]) else {"PURL": "https://www.youtube.com/watch?v=" + video_id}
             # The comparison counts from where each of the two files starts
-            self.sounds.replace(path, sound, out, shift + about["start"] - new["start"], about, tags)
-            self._check(path, out, about)
+            self._make(path, sound, out, shift + about["start"] - new["start"], about, tags)
             self._keep_old(name, path)
             shutil.copystat(path, out)
             os.replace(out, path)
@@ -708,9 +710,19 @@ class Better(object):
         self.say("%s, %d newly in Kodi's library.%s" % (said, told, " %d aren't in the library yet; Kodi gets the link from "
                  "the .nfo when it adds them." % missing if missing else ""))
 
-    def _check(self, path, out, about):
-        """The picture is the same, and the new sound is in step with the old one"""
+    def _make(self, path, sound, out, later, about, tags=None):
+        """out, with this sound, and checked: the picture is the same, and the sound is in step with the old one"""
+        self.sounds.replace(path, sound, out, later, about, tags)
         changed = self.sounds.picture_changed(path, out)
+        if changed:
+            # Some H.264 has its frames in a more tangled order than its header says. Then ffmpeg guesses too late a time for
+            # decoding some of them, and shows them later, too, up to several frames. With that time a second earlier it
+            # leaves them alone; Matroska doesn't keep it anyway
+            try:
+                self.sounds.replace(path, sound, out, later, about, tags, early=True)
+                changed = self.sounds.picture_changed(path, out)
+            except Problem:  # an ffmpeg that can't do that
+                pass
         if changed:
             raise Problem("the picture would have changed (%s); left alone" % changed)
         after = self.sounds.about(out)
@@ -817,8 +829,7 @@ class Better(object):
             try:
                 about = self.sounds.about(path)
                 had = about["rate"]
-                self.sounds.replace(path, old, out, 0, about)
-                self._check(path, out, about)
+                self._make(path, old, out, 0, about)
                 shutil.copystat(path, out)
                 os.replace(out, path)
                 os.remove(old)
