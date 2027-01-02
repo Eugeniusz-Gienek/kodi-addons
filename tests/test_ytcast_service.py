@@ -1087,6 +1087,8 @@ class ServiceTest(unittest.TestCase):
         leads to what helps, and a video saved meanwhile says it has the usual sound"""
         k = self.kodi
         k.addons = {"plugin.video.youtube", "script.module.ytcast.ytdlp", "inputstream.adaptive"}
+        # It says hello the first time. That mustn't come in between
+        self.assertTrue(wait_for(lambda: any("#30100" in n for n in k.notes), 10))
         states, did = [{"there": True, "trouble": None, "since": None, "last": 1798700000, "today": 3}], []
 
         class Premium(object):
