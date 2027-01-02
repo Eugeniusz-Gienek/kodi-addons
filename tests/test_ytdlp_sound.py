@@ -520,6 +520,50 @@ class SoundTest(unittest.TestCase):
         self.assertEqual([self.streams(os.path.join(self.folder, n + " - Song.mkv"))[0][1] for n in "ABC"], ["a:opus", "a:aac", "a:aac"])
         self.assertIn("1 with another sound, all the same as before.", main("--check"))
 
+    def test_cut_videos(self):
+        """Somebody cut the end off: the new sound ends there, too. Those done before that was looked at are found and put right"""
+        whole = self.video("WHOLE - Song", tags=("-metadata", "comment=https://youtu.be/right_right"))
+        end = os.path.join(self.folder, "END - Song.mkv")
+        ff("-i", whole, "-map", "0:v", "-map", "0:a", "-t", "32", "-c", "copy", end)
+        s = sound.Sounds(*TOOLS)
+        ends = lambda path: s.ends(s.probe(path))
+        pictures = {p: s.picture(p) for p in (whole, end)}
+        was = {p: ends(p) for p in pictures}
+        self.assertAlmostEqual(was[end]["file"], 32, delta=0.2)
+        better = self.better()
+        self.assertEqual(self.go(better), (2, 0), self.said)
+        for path, picture in pictures.items():
+            self.assertEqual(s.about(path)["codec"], "opus")
+            self.assertEqual(s.picture(path), picture)
+            self.assertAlmostEqual(ends(path)["audio"], was[path]["file"], delta=0.1)
+        self.assertEqual((better.check(), better.longer()), ([], {}), self.said)
+
+        def main(*args):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out), mock.patch.object(sound.os, "nice", lambda n: n):
+                self.assertEqual(sound.main([self.folder, "--data", self.data] + list(args)), 0)
+            return out.getvalue()
+        # As it was done before: found, and put right, or its old sound put back
+        for fix in (True, False):
+            self.assertEqual(self.better(match="END").undo(), 1, self.said)
+            self.assertAlmostEqual(ends(end)["file"], 32, delta=0.2)
+            again = self.better(match="END")
+            again.notes.pop("END - Song.mkv")
+            with mock.patch.object(sound, "LONGER", 1000):
+                self.assertEqual(self.go(again), (1, 0), self.said)
+            self.assertAlmostEqual(ends(end)["file"], SECONDS, delta=0.2)
+            if fix:
+                self.assertEqual(self.better(match="END").check(), [], self.said)
+                said = main("--ends")
+                self.assertIn("END - Song.mkv: its sound goes on for 8.0 seconds after the end", said)
+                self.assertIn("2 with another sound, 1 of them longer than the video.", said)
+                self.assertIn("Nothing was changed. The same command with --apply ends their sound with the video", said)
+                self.assertAlmostEqual(ends(end)["file"], SECONDS, delta=0.2)
+                self.assertIn("1 end with the video now.", main("--ends", "--apply"))
+                self.assertAlmostEqual(ends(end)["file"], 32, delta=0.2)
+                self.assertEqual((s.picture(end), s.about(end)["codec"]), (pictures[end], "opus"))
+                self.assertIn("all of them end with the video.", main("--ends"))
+
     def test_one_that_cant_be_opened(self):
         """Another recording is found, but one that may be the right one couldn't be looked at: that's not the last word. One
         that YouTube doesn't have any more is"""

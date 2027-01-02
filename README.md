@@ -224,6 +224,8 @@ python3 -m ytcast_ytdlp.sound /path/to/the/videos --apply --links
 - before a sound is replaced, the whole song is compared, too: a version with a word bleeped, muted or sung differently
   isn't taken. `--check` listens through the videos that got another sound before 0.3.3 and names those where that
   happened; `--check --apply` puts the old sound back there
+- where the end of a video was cut off, the new sound ends there, too. Before 0.3.3 it went on: `--ends` names those
+  videos, `--ends --apply` ends their sound with the picture
 - the link becomes the clip's `<uniqueid type="youtube">` in its `.nfo` and in Kodi's library (for apps:
   `VideoLibrary.GetMusicVideos` with the property `uniqueid` gives `{"youtube": "…"}`, the part after
   `https://www.youtube.com/watch?v=`). Nothing else about the clip changes. Videos saved by the receiver have it anyway

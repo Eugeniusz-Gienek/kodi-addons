@@ -8,6 +8,7 @@
   python3 -m ytcast_ytdlp.sound FOLDER --apply --premium    gives all with YouTube's usual sound the better one of
                                                             YouTube Premium, with your login (see premium.py)
   python3 -m ytcast_ytdlp.sound FOLDER --check              listens through those: is a word bleeped or changed now?
+  python3 -m ytcast_ytdlp.sound FOLDER --ends               does their sound go on after the end of the video?
   python3 -m ytcast_ytdlp.sound FOLDER --undo               the old sound back
 
 (in the folder "lib" of this add-on; on LibreELEC /storage/.kodi/addons/script.module.ytcast.ytdlp/lib)
@@ -64,6 +65,7 @@ IN_STEP = 0.030  # seconds nobody notices
 # when the voice is well below the guitars. Only where voices are (Hz): the lows hide them, and cymbals and distortion seem
 # different when two copies lie between each other's samples
 SLICE, ELSE_AT, ELSE_TIMES, VOICES = 0.2, 0.08, 6, (200, 2800)
+LONGER = 0.5  # seconds a new sound may go on after the video's end; more than that is cut off
 SAME_TIME = 0.0021  # seconds a picture may move by: Matroska's rounding
 PAUSE = 6  # seconds between videos, so YouTube doesn't mind
 VIDEO_ID = re.compile(r"(?:youtube\.com/(?:watch\?(?:.*&)?v=|shorts/|embed/|live/)|youtu\.be/)([\w-]{11})")
@@ -200,6 +202,22 @@ class Sounds(object):
         samples.frombytes(r.stdout[:len(r.stdout) // 2 * 2])
         return samples
 
+    @staticmethod
+    def ends(info):
+        """When it's over, on the file's own clock, by what ffprobe says: {"file": seconds, "video": seconds, "audio": seconds},
+        those that are known. Matroska counts from 0, also when nothing is there until later"""
+        about = info.get("format") or {}
+        end = saver._f(about.get("duration"))
+        if end and "matroska" not in (about.get("format_name") or ""):
+            end += saver._f(about.get("start_time")) or 0
+        ends = {"file": end} if end else {}
+        for stream in info.get("streams", []):
+            tags = {k.upper(): v for k, v in (stream.get("tags") or {}).items()}
+            said = re.match(r"(\d+):(\d+):(\d+(?:\.\d+)?)$", (tags.get("DURATION") or "").strip())
+            if said:
+                ends.setdefault(stream.get("codec_type"), int(said[1]) * 3600 + int(said[2]) * 60 + float(said[3]))
+        return ends
+
     def compare(self, one, other, duration):
         """Whether other is the same recording as one, from beginning to end.
         Returns (how alike, by how many seconds other has to come later), or raises Problem"""
@@ -325,14 +343,20 @@ class Sounds(object):
         if r.returncode != 0:
             raise Problem("ffmpeg: %s" % r.stderr.strip()[-300:])
 
-    def replace(self, video, sound, out, later, about, tags=None, early=False):
+    def replace(self, video, sound, out, later, about, tags=None, early=False, until=None):
         """video with this sound instead of its own, everything else as it is. later: seconds the sound is moved by. early:
-        see Better._make"""
+        see Better._make. until: when the sound has to end, otherwise with the video"""
+        # A video whose end was cut off is shorter than YouTube's: its sound would go on without a picture
+        whole = self.probe(sound)
+        until, end, limit = until or self.ends(self.probe(video)).get("file"), self.ends(whole).get("file"), []
+        if until and end and end + later > until + LONGER:
+            # ffmpeg counts this from where the file starts, and after it was moved
+            limit = ["-t", "%.6f" % max(0.1, until - (saver._f((whole.get("format") or {}).get("start_time")) or 0))]
         # copyts: every packet keeps its time. Otherwise ffmpeg lets each file start at 0, and the picture moves when it
         # isn't the first thing in there. Sound from before the start is left out, for the same reason. copyinkf: also what
         # comes before the first keyframe, in videos that were cut somewhere
-        args = ["-copyts", "-i", video, "-itsoffset", "%.6f" % later, "-i", sound, "-map", "0:v", "-map", "1:a:0", "-copyinkf:v",
-                "-map", "0:s?", "-map", "0:t?", "-c", "copy", "-copypriorss:a", "0", "-map_metadata", "0",
+        args = ["-copyts", "-i", video, "-itsoffset", "%.6f" % later] + limit + ["-i", sound, "-map", "0:v", "-map", "1:a:0",
+                "-copyinkf:v", "-map", "0:s?", "-map", "0:t?", "-c", "copy", "-copypriorss:a", "0", "-map_metadata", "0",
                 "-map_chapters", "0"]
         for key in ("language", "title"):
             args += ["-metadata:s:a:0", "%s=%s" % (key, about.get(key) or "")]
@@ -821,16 +845,16 @@ class Better(object):
         self.say("%s, %d newly in Kodi's library.%s" % (said, told, " %d aren't in the library yet; Kodi gets the link from "
                  "the .nfo when it adds them." % missing if missing else ""))
 
-    def _make(self, path, sound, out, later, about, tags=None):
+    def _make(self, path, sound, out, later, about, tags=None, until=None):
         """out, with this sound, and checked: the picture is the same, and the sound is in step with the old one"""
-        self.sounds.replace(path, sound, out, later, about, tags)
+        self.sounds.replace(path, sound, out, later, about, tags, until=until)
         changed = self.sounds.picture_changed(path, out)
         if changed:
             # Some H.264 has its frames in a more tangled order than its header says. Then ffmpeg guesses too late a time for
             # decoding some of them, and shows them later, too, up to several frames. With that time a second earlier it
             # leaves them alone; Matroska doesn't keep it anyway
             try:
-                self.sounds.replace(path, sound, out, later, about, tags, early=True)
+                self.sounds.replace(path, sound, out, later, about, tags, early=True, until=until)
                 changed = self.sounds.picture_changed(path, out)
             except Problem:  # an ffmpeg that can't do that
                 pass
@@ -928,22 +952,69 @@ class Better(object):
                 time.sleep(self.pause)
         return done, kept
 
+    def replaced(self):
+        """[(a video that got another sound, its old one)]"""
+        both = [(n, os.path.join(self.folder, OLD_SOUNDS, os.path.splitext(n)[0] + ".mka")) for n in self.files()]
+        return [(n, old) for n, old in both if os.path.exists(old)]
+
     def check(self, progress=None):
         """The videos that got another sound which isn't the same as the old one everywhere. Only looks"""
-        replaced = [(n, os.path.join(self.folder, OLD_SOUNDS, os.path.splitext(n)[0] + ".mka")) for n in self.files()]
-        replaced, other = [(n, old) for n, old in replaced if os.path.exists(old)], []
+        replaced, other = self.replaced(), []
         for i, (name, old) in enumerate(replaced):
             if progress:
                 progress(i + 1, len(replaced))
             path = os.path.join(self.folder, name)
-            try:
-                self.sounds.same(old, path, self.sounds.about(path)["duration"])
+            try:  # as far as both of them go
+                ends = [self.sounds.ends(self.sounds.probe(p)).get("file") for p in (path, old)]
+                self.sounds.same(old, path, min([e for e in ends if e] or [0]))
             except (Problem, saver.SaveError) as e:
                 other.append(name)
                 self.say("%s: %s" % (name, e))
         self.say("%d with another sound, %s." % (len(replaced), "%d of them not the same as before" % len(other) if other else
                                                 "all the same as before"))
         return other
+
+    def longer(self):
+        """The videos whose new sound goes on after their end, as it did before 0.3.3 when the end was cut off:
+        {name: when it should end}. Only looks"""
+        replaced, longer = self.replaced(), {}
+        for name, old in replaced:
+            try:
+                now, was = (self.sounds.ends(self.sounds.probe(p)) for p in (os.path.join(self.folder, name), old))
+            except saver.SaveError as e:
+                self.say("%s: %s" % (name, e))
+                continue
+            if now.get("video") and was.get("file") and now.get("audio", 0) > max(now["video"], was["file"]) + LONGER:
+                longer[name] = max(now["video"], was["file"])
+                self.say("%s: its sound goes on for %.1f seconds after the end" % (name, now["audio"] - longer[name]))
+        self.say("%d with another sound, %s." % (len(replaced), "%d of them longer than the video" % len(longer) if longer else
+                                                "all of them end with the video"))
+        return longer
+
+    def _swap(self, name, sound, about, until=None):
+        """This sound, which is or was its own, into the video"""
+        path = os.path.join(self.folder, name)
+        out = os.path.join(os.path.dirname(path), ".%s.ytcast-part" % os.path.basename(path))
+        try:
+            self._make(path, sound, out, 0, about, until=until)
+            shutil.copystat(path, out)
+            os.replace(out, path)
+        finally:
+            if os.path.exists(out):
+                os.remove(out)
+
+    def shorten(self, longer):
+        """The sound of these ends with the video: {name: when that is}"""
+        done = 0
+        for name, end in longer.items():
+            path = os.path.join(self.folder, name)
+            try:
+                self._swap(name, path, dict(self.sounds.about(path), duration=end), until=end)
+                self.say("%s: its sound ends with the video now" % name)
+                done += 1
+            except (Problem, saver.SaveError) as e:
+                self.say("%s: %s" % (name, e))
+        return done
 
     def undo(self, names=None):
         """The old sound back into every video it was taken from, or into these"""
@@ -953,13 +1024,10 @@ class Better(object):
             path = os.path.join(self.folder, name)
             if not os.path.exists(old):
                 continue
-            out = os.path.join(os.path.dirname(path), ".%s.ytcast-part" % os.path.basename(path))
             try:
                 about = self.sounds.about(path)
-                had = about["rate"]
-                self._make(path, old, out, 0, about)
-                shutil.copystat(path, out)
-                os.replace(out, path)
+                had, end = about["rate"], self.sounds.ends(self.sounds.probe(old)).get("file")
+                self._swap(name, old, dict(about, duration=min(about["duration"], end or about["duration"])))
                 os.remove(old)
                 self.notes.pop(name, None)
                 self.note(name, back=True, **({"premium": "its old sound was put back"} if had >= premium.BETTER else {}))
@@ -967,9 +1035,6 @@ class Better(object):
                 back += 1
             except (Problem, saver.SaveError) as e:
                 self.say("%s: %s" % (name, e))
-            finally:
-                if os.path.exists(out):
-                    os.remove(out)
         return back
 
 
@@ -1077,6 +1142,8 @@ def main(argv=None):
     p.add_argument("--again", action="store_true", help="also those nothing better was found for, or that got their old sound back")
     p.add_argument("--check", action="store_true", help="listen through those that got another sound, whether a word is "
                                                         "bleeped, muted or changed in it; with --apply: put the old one back there")
+    p.add_argument("--ends", action="store_true", help="find those whose new sound goes on after the end of the video; with "
+                                                       "--apply: end it there")
     p.add_argument("--undo", action="store_true", help="put the old sound back (with --match: only there)")
     p.add_argument("--stop", action="store_true", help="stop the one that's running")
     p.add_argument("--data", help=argparse.SUPPRESS)
@@ -1119,7 +1186,7 @@ def run(args, home, data):
             time.sleep(0.2)
         print("It's still finishing something. Once it's done, this says that nothing is running:  the same command with --stop")
         return 1
-    only_listens = args.check and not args.apply  # also while another one is at work
+    only_listens = (args.check or args.ends) and not args.apply  # also while another one is at work
     if busy and not only_listens:
         print("It's running already. How far it is: tail -f %s\nTo stop it: the same command with --stop" % log)
         return 1
@@ -1154,11 +1221,15 @@ def run(args, home, data):
     if only_listens:
         os.nice(10)
         better.say = lambda message: print("\r%-40s" % message, flush=True)  # the log is the other one's
-        if better.check(lambda i, n: progress(i, n, "listening to")):
-            print("Nothing was changed. The same command with --apply puts the old sound back into these, with --match TEXT only "
-                  "into those with that in their name.%s" % (" Stop the one that's running first: --stop" if busy else ""))
+        if better.longer() if args.ends else better.check(lambda i, n: progress(i, n, "listening to")):
+            print("Nothing was changed. The same command with --apply %s, with --match TEXT only for those with that in their "
+                  "name.%s" % ("ends their sound with the video" if args.ends else "puts their old sound back",
+                               " Stop the one that's running first: --stop" if busy else ""))
         return 0
     with alone:
+        if args.ends:
+            say("%d end with the video now." % better.shorten(better.longer()))
+            return 0
         if args.check:
             say("%d put back." % better.undo(better.check(lambda i, n: progress(i, n, "listening to"))))
             return 0
