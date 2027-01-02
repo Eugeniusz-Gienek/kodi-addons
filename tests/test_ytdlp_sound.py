@@ -599,6 +599,19 @@ class SoundTest(unittest.TestCase):
         self.assertLess(max(sound.fits(s.pcm(whole[0], 10, 4, 6000), s.pcm(whole[1], 9.9, 4.2, 6000))), sound.ALIKE)
         self.assertGreater(s.compare(whole[0], whole[1], 29.9)[0], 0.99)
 
+    def test_remade_by_somebody(self):
+        """Somebody's own 60 fps version of the clip fits exactly, but its sound is a copy of a copy: not taken. One in the
+        artist's own channel is"""
+        self.video("BAND - Song")
+        FakeYouTube.videos["remade_remd"] = dict(FakeYouTube.videos["right_right"], about={"channel": "Somebody", "title": "60fps | BAND - Song"})
+        FakeYouTube.found = ["remade_remd"]
+        self.assertEqual(self.go(), (0, 1), self.said)
+        self.assertIn("not found on YouTube", self.said[-1])
+        FakeYouTube.videos["remade_remd"]["about"] = {"channel": "Band", "title": "BAND - Song (4K 60 FPS)"}
+        again = self.better()
+        again.notes.clear()
+        self.assertEqual(self.go(again), (1, 0), self.said)
+
     def test_one_that_cant_be_opened(self):
         """Another recording is found, but one that may be the right one couldn't be looked at: that's not the last word. One
         that YouTube doesn't have any more is"""

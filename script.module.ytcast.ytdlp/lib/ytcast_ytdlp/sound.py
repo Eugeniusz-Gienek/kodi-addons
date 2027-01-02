@@ -72,6 +72,9 @@ PAUSE = 6  # seconds between videos, so YouTube doesn't mind
 VIDEO_ID = re.compile(r"(?:youtube\.com/(?:watch\?(?:.*&)?v=|shorts/|embed/|live/)|youtu\.be/)([\w-]{11})")
 ID_IN_NFO = re.compile(r'<uniqueid\b[^>]*\btype="youtube"[^>]*>\s*([\w-]{11})\s*</uniqueid>')
 ID_IN_NAME = re.compile(r"\[([\w-]{11})\]$")
+# Somebody's own version with more frames, perhaps of the very clip in the collection: its sound is a copy of a copy, and YouTube
+# converted it once more, so it only looks like a better one
+REMADE = re.compile(r"\b\d{2,3}\s?fps\b|interpolat", re.I)
 PAGES = r"Unable to (?:connect|download (?:API|web)\s?page)"
 OFFLINE = re.compile(r"urlopen error|timed out|name resolution|name or service not known|no address associated|no route to host|"
                      r"connection (?:refused|reset|aborted)|unreachable|remote end closed|TransportError|HTTP Error 5\d\d|" + PAGES,
@@ -563,7 +566,7 @@ class YouTube(object):
             title = plain(entry.get("title") or "")
             return 0 if any(a in channel for a in artists) else 1 if any(a in title for a in artists) else 2
 
-        return [e["id"] for e in sorted(fitting, key=far)]
+        return [e["id"] for e in sorted(fitting, key=far) if far(e) == 0 or not REMADE.search(e.get("title") or "")]
 
     def sound(self, video_id, folder):
         """The file with its best sound"""
