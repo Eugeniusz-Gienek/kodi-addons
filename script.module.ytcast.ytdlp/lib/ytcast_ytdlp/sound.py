@@ -65,6 +65,7 @@ IN_STEP = 0.030  # seconds nobody notices
 # when the voice is well below the guitars. Only where voices are (Hz): the lows hide them, and cymbals and distortion seem
 # different when two copies lie between each other's samples
 SLICE, ELSE_AT, ELSE_TIMES, VOICES = 0.2, 0.08, 6, (200, 2800)
+QUIET = 10  # times quieter than the song usually is: such a place, like a soft beginning, says little
 LONGER = 0.5  # seconds a new sound may go on after the video's end; more than that is cut off
 SAME_TIME = 0.0021  # seconds a picture may move by: Matroska's rounding
 PAUSE = 6  # seconds between videos, so YouTube doesn't mind
@@ -221,7 +222,7 @@ class Sounds(object):
     def compare(self, one, other, duration):
         """Whether other is the same recording as one, from beginning to end.
         Returns (how alike, by how many seconds other has to come later), or raises Problem"""
-        starts, curves = [], []
+        starts, curves, loud = [], [], []
         for place in PLACES:
             start = min(max(place * duration, AT_MOST + 0.1), duration - AT_MOST - 4.2)
             if start < AT_MOST:
@@ -231,24 +232,35 @@ class Sounds(object):
                 continue  # a quiet place says nothing
             curves.append(fits(a, self.pcm(other, start - AT_MOST, 4 + 2 * AT_MOST, 1000)))
             starts.append(start)
+            loud.append(loudness(a))
         if len(starts) < 3:
             raise Problem("too quiet to compare")
         # The one place that fits all of them best: music repeats itself, so a single one may fit a beat later as well
         together = [sum(c) for c in zip(*curves)]
         at = max(range(len(together)), key=together.__getitem__) if together else 0
-        found = []
-        for start in starts:
+        found, skipped, quiet = [], 0, sorted(loud)[len(loud) // 2] / QUIET
+        for start, level in zip(starts, loud):
             # Found by the lows; how alike they are is judged with the voices, too
             a = self.pcm(one, start, 4, 6000)
             b = self.pcm(other, start - AT_MOST, 4 + 2 * AT_MOST, 6000)
             around, first = int(IN_STEP * 6000), at * 6
             low = max(0, first - around)
             curve = fits(a, b, low, first + around)
-            alike = max(curve) if curve else 0
+            alike, place = max(curve) if curve else 0, 0
+            if curve:
+                place = low + curve.index(alike)
+                # Matroska rounds to whole milliseconds, so the two may lie between each other's samples, which makes the same
+                # sound look different: once more, finer, right there
+                a = self.pcm(one, start, 4, 12000, (20, VOICES[1]))
+                b = self.pcm(other, start - AT_MOST, 4 + 2 * AT_MOST, 12000, (20, VOICES[1]))
+                alike = max(alike, peak(fits(a, b, max(0, place * 2 - 3), place * 2 + 3))[0])
             if alike < ALIKE:
+                if level < quiet and len(starts) - skipped > 3:
+                    skipped += 1
+                    continue
                 cut = all(max(c or [0]) > 0.8 for c in curves)
                 raise Problem("the same recording, but not in step (cut differently)" if cut else "not the same recording")
-            found.append((alike, AT_MOST - (low + curve.index(alike)) / 6000.0))
+            found.append((alike, AT_MOST - place / 6000.0))
         alike = sorted(a for a, _ in found)[len(found) // 2]
         if alike < ALIKE_MOSTLY:
             raise Problem("not the same recording")
@@ -271,13 +283,7 @@ class Sounds(object):
                     y = b[at + k:at + k + size]
                     together = own * square(y)
                 alike.append(sum(map(operator.mul, x, y)) / math.sqrt(together) if together > 0 else 0.0)
-            i = max(range(len(alike)), key=alike.__getitem__)
-            best = alike[i]
-            if 0 < i < len(alike) - 1:  # it may fit best between two samples
-                left, right = alike[i - 1], alike[i + 1]
-                bend = 2 * best - left - right
-                if bend > 0:
-                    best = min(1.0, best + (left - right) ** 2 / (8 * bend))
+            best, i = peak(alike)
             return 1 - best, lags[i]
 
         slices, far_looks = [], 200  # so that two that don't fit at all don't take forever
@@ -299,7 +305,7 @@ class Sounds(object):
         if not slices:
             return None
         middle = lambda values: sorted(values)[len(values) // 2]
-        loud = middle([l for _, l, _ in slices]) / 10  # a quiet place says nothing
+        loud = middle([l for _, l, _ in slices]) / QUIET
         heard = [d for _, l, d in slices if l > loud]
         allowed = max(ELSE_AT, ELSE_TIMES * middle(heard)) if heard else 1
         for (at, l1, d1), (_, l2, d2) in zip(slices, slices[1:]):
@@ -386,6 +392,20 @@ def fits(a, b, first=0, last=None):
         if at < last:
             energy += b[at + n] * b[at + n] - b[at] * b[at]
     return found
+
+
+def peak(alike):
+    """(the best of these, its index); it may be between two of them, as the best place may be between two samples"""
+    if not alike:
+        return 0, 0
+    i = max(range(len(alike)), key=alike.__getitem__)
+    best = alike[i]
+    if 0 < i < len(alike) - 1:
+        left, right = alike[i - 1], alike[i + 1]
+        bend = 2 * best - left - right
+        if bend > 0:
+            best = min(1.0, best + (left - right) ** 2 / (8 * bend))
+    return best, i
 
 
 def poor(about):

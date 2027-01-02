@@ -564,6 +564,41 @@ class SoundTest(unittest.TestCase):
                 self.assertEqual((s.picture(end), s.about(end)["codec"]), (pictures[end], "opus"))
                 self.assertIn("all of them end with the video.", main("--ends"))
 
+    def test_quiet_beginning(self):
+        """A beginning far quieter than the song, with a hiss that each copy has its own way, doesn't speak against it. In a loud
+        place it does, and another version isn't taken because of it, either"""
+        def made(out, pcm, seed, *codec, quiet=(0, 6)):
+            there = "between(t,%d,%d)" % quiet
+            ff("-f", "s16le", "-ar", str(RATE), "-ac", "1", "-i", self.at(pcm + ".pcm"), "-filter_complex",
+               "[0:a]volume='if(%s,0.02,0.6)':eval=frame[a];anoisesrc=r=%d:a=0.03:seed=%d:d=%d,volume='%s':eval=frame[n];"
+               "[a][n]amix=2:duration=first:normalize=0" % (there, RATE, seed, SECONDS, there), "-ac", "2", *codec, self.at(out))
+            return self.at(out)
+        aac, opus = ("-ar", "44100", "-c:a", "aac", "-b:a", "128k"), ("-c:a", "libopus", "-b:a", "192k")
+        s = sound.Sounds(*TOOLS)
+        old = made("soft.mka", "song", 1, *aac)
+        level = [sound.loudness(s.pcm(old, t, 4, 1000)) for t in (1.2, 10)]
+        self.assertTrue(30 < level[0] < level[1] / sound.QUIET, level)
+        new = made("soft.webm", "song", 2, *opus)
+        self.assertLess(max(sound.fits(s.pcm(old, 1.2, 4, 6000), s.pcm(new, 1.1, 4.2, 6000))), sound.ALIKE)
+        alike, later = s.same(old, new, SECONDS)
+        self.assertGreater(alike, 0.99)
+        self.assertAlmostEqual(later, 0, delta=0.03)
+        with self.assertRaisesRegex(sound.Problem, "not the same recording"):
+            s.compare(old, made("soft-karaoke.webm", "karaoke", 2, *opus), SECONDS)
+        with self.assertRaisesRegex(sound.Problem, "the same recording|not the same"):
+            s.compare(old, made("hiss.webm", "song", 2, *opus, quiet=(18, 26)), SECONDS)
+
+    def test_between_the_samples(self):
+        """The same bright sound, a fraction of a millisecond apart, as Matroska's rounding leaves it: that's no difference"""
+        whole = [self.at("whole.wav"), self.at("moved.wav")]
+        noise = ("anoisesrc=r=48000:a=0.5:seed=3:d=30,bandpass=f=2000:w=1200,volume=3[h];anoisesrc=r=48000:a=0.5:seed=4:d=30,"
+                 "lowpass=f=150,lowpass=f=150,volume=0.3[l];[h][l]amix=2:normalize=0")
+        for path, cut in zip(whole, (0, 4)):  # 4 samples of 48 kHz are half of one of 6 kHz
+            ff("-f", "lavfi", "-i", noise + ",atrim=start_sample=%d,asetpts=PTS-STARTPTS" % cut, "-ac", "2", path)
+        s = sound.Sounds(*TOOLS)
+        self.assertLess(max(sound.fits(s.pcm(whole[0], 10, 4, 6000), s.pcm(whole[1], 9.9, 4.2, 6000))), sound.ALIKE)
+        self.assertGreater(s.compare(whole[0], whole[1], 29.9)[0], 0.99)
+
     def test_one_that_cant_be_opened(self):
         """Another recording is found, but one that may be the right one couldn't be looked at: that's not the last word. One
         that YouTube doesn't have any more is"""
