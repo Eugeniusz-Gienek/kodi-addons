@@ -146,6 +146,9 @@ class SoundTest(unittest.TestCase):
         opus("later", "song", "-af", "adelay=500:all=1")
         opus("sooner", "song", "-ss", "0.4")
         opus("recut", "recut")
+        # A word bleeped, between the places where the recordings are compared
+        opus("bleeped", "song", "-af", "volume=0.1:enable='between(t,17,17.4)',aeval='val(0)+0.25*sin(2*PI*1000*t)*between(t,17,17.4)'")
+        opus("muted", "song", "-af", "volume=0:enable='between(t,26,26.3)'")
         ff("-f", "s16le", "-ar", str(RATE), "-ac", "1", "-i", cls.at("song.pcm"), "-ac", "2", "-ar", "44100", "-c:a", "aac",
            "-b:a", "64k", cls.at("old.m4a"))
         ff("-f", "lavfi", "-i", "testsrc2=size=320x180:rate=25:duration=%d" % SECONDS, "-c:v", "libx264", "-preset",
@@ -174,7 +177,7 @@ class SoundTest(unittest.TestCase):
         self.addCleanup(there.stop)
         for name, video_id in (("right", "right_right"), ("another", "another_one"), ("karaoke", "karaoke_one"),
                                ("later", "later_later"), ("sooner", "sooner_soon"), ("recut", "recut_recut"),
-                               ("thin", "thin_thin_t")):
+                               ("thin", "thin_thin_t"), ("bleeped", "bleep_bleep"), ("muted", "muted_muted")):
             FakeYouTube.videos[video_id] = {"file": self.at(name + ".webm"), "codec": "opus", "abr": 128,
                                             "duration": SECONDS}
         FakeYouTube.videos["only_old_on"] = {"file": self.at("old.m4a"), "codec": "mp4a.40.2", "abr": 64,
@@ -463,6 +466,79 @@ class SoundTest(unittest.TestCase):
         self.video("BAND - Other", tags=("-metadata", "comment=https://youtu.be/nothing_at_"))
         self.assertEqual(self.go(), (0, 1), self.said)
         self.assertIn("incomplete", self.said[-1])
+
+    def test_other_words(self):
+        """A version for the radio is the same recording in all five places, but a word is bleeped or missing. It isn't taken,
+        and the one with every word is, when that's there, too"""
+        path = self.video("BAND - Song", tags=("-metadata", "comment=https://youtu.be/bleep_bleep"))
+        s = sound.Sounds(*TOOLS)
+        for name, at in (("bleeped", 17), ("muted", 26)):
+            self.assertGreater(s.compare(path, self.at(name + ".webm"), SECONDS)[0], 0.95)
+            self.assertAlmostEqual(s.differs(path, self.at(name + ".webm"), SECONDS, 0), at, delta=0.3)
+        for name in ("right", "thin", "later", "sooner"):  # the same, however much sound, and wherever it starts
+            self.assertIsNone(s.differs(path, self.at(name + ".webm"), SECONDS, s.compare(path, self.at(name + ".webm"), SECONDS)[1]), name)
+        before = open(path, "rb").read()
+        FakeYouTube.found = ["bleep_bleep", "muted_muted"]
+        self.assertEqual(self.go(), (0, 1), self.said)
+        self.assertIn("different at 0:26 (a bleeped or changed word?)", self.said[-1])
+        self.assertEqual(open(path, "rb").read(), before)
+        better = self.better()
+        better.notes.clear()
+        FakeYouTube.found.append("right_right")
+        self.assertEqual(self.go(better), (1, 0), self.said)
+        self.assertIn("right_right", self.said[-1])
+        # As a link, it's as good as any
+        better.notes.clear()
+        FakeYouTube.found = ["muted_muted"]
+        os.remove(path)
+        self.video("BAND - Song")
+        self.assertEqual(better.apply(["BAND - Song.mkv"], what=better.find_link, mark="nolink"), (1, 0), self.said)
+
+    def test_check(self):
+        """Those replaced before that was looked at: found, also while another one is at work, and put back only when wanted"""
+        for name, video_id in (("A", "right_right"), ("B", "bleep_bleep"), ("C", "muted_muted")):
+            self.video(name + " - Song", tags=("-metadata", "comment=https://youtu.be/" + video_id))
+        self.video("D - Never")
+        with mock.patch.object(sound.Sounds, "differs", lambda *_: None):
+            self.assertEqual(self.go(), (3, 1), self.said)
+
+        def main(*args):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out), mock.patch.object(sound.os, "nice", lambda n: n):
+                self.assertEqual(sound.main([self.folder, "--data", self.data] + list(args)), 0)
+            return out.getvalue()
+        with open(os.path.join(self.data, "sound.pid"), "w") as f:
+            f.write(str(self.busy()))
+        said = main("--check")
+        self.assertIn("B - Song.mkv: not the same recording everywhere, it's different at 0:17", said)
+        self.assertIn("C - Song.mkv: not the same recording everywhere, it's different at 0:26", said)
+        self.assertIn("3 with another sound, 2 of them not the same as before.", said)
+        self.assertIn("--stop", said)
+        self.assertEqual(self.streams(os.path.join(self.folder, "B - Song.mkv"))[0][1], "a:opus")
+        main("--stop")
+        self.assertIn("2 put back", main("--check", "--apply"))
+        self.assertEqual([self.streams(os.path.join(self.folder, n + " - Song.mkv"))[0][1] for n in "ABC"], ["a:opus", "a:aac", "a:aac"])
+        self.assertIn("1 with another sound, all the same as before.", main("--check"))
+
+    def test_one_that_cant_be_opened(self):
+        """Another recording is found, but one that may be the right one couldn't be looked at: that's not the last word. One
+        that YouTube doesn't have any more is"""
+        self.video("BAND - Song")
+        FakeYouTube.found = ["right_right", "another_one"]
+        FakeYouTube.broken = {"v=right_right": "ERROR: unable to download video data: HTTP Error 403: Forbidden"}
+        self.assertEqual(self.go(), (0, 1), self.said)
+        self.assertIn("HTTP Error 403: Forbidden; next time again", self.said[-1])
+        FakeYouTube.broken = {"v=right_right": "ERROR: [youtube] x: Sign in to confirm your age. This video may be inappropriate for some "
+                                               "users. Use --cookies-from-browser"}
+        self.assertEqual(self.go(), (0, 1), self.said)
+        self.assertIn("age-restricted; --premium can look at it with your login; next time again", self.said[-1])
+        FakeYouTube.broken = {}
+        self.assertEqual(self.go(), (1, 0), self.said)
+        self.video("BAND - Other")
+        FakeYouTube.found = ["right_right", "another_one"]
+        FakeYouTube.broken = {"v=right_right": "ERROR: [youtube] x: Video unavailable. This video has been removed by the uploader"}
+        self.assertEqual(self.go(), (0, 1), self.said)
+        self.assertIn("stays as it is, not the same recording", self.said[-1])
 
     def test_odd_pictures(self):
         """Cut somewhere, so it doesn't begin with a keyframe: every frame stays. A picture that isn't the same is noticed"""

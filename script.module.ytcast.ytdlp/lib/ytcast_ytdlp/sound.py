@@ -7,13 +7,14 @@
   python3 -m ytcast_ytdlp.sound FOLDER --apply              gives those with very little sound YouTube's best one
   python3 -m ytcast_ytdlp.sound FOLDER --apply --premium    gives all with YouTube's usual sound the better one of
                                                             YouTube Premium, with your login (see premium.py)
+  python3 -m ytcast_ytdlp.sound FOLDER --check              listens through those: is a word bleeped or changed now?
   python3 -m ytcast_ytdlp.sound FOLDER --undo               the old sound back
 
 (in the folder "lib" of this add-on; on LibreELEC /storage/.kodi/addons/script.module.ytcast.ytdlp/lib)
 
 The video on YouTube comes from the file's own tags (videos saved by YouTube Cast Receiver have its address), or from a
 search by artist and title. Names prove nothing, so the two sounds are compared in several places: only the same
-recording, in step from beginning to end, counts. The links go into the .nfo and Kodi's library, as the clip's unique id
+recording, in step from beginning to end, counts, and no word may be bleeped, muted or changed in it. The links go into the .nfo and Kodi's library, as the clip's unique id
 of the type "youtube".
 
 Very little sound is stereo AAC or Opus below 90k, which some apps save. YouTube's has to have a good deal more to be
@@ -21,7 +22,7 @@ taken; the picture isn't touched, and the old sound stays in .originals/sound in
 isn't replaced by its Opus of about as much: that has more highs, but long pure tones can sound worse in it.
 
 With --premium the account is asked for one song every few minutes and at most a hundred a day, and only for the sound;
-searching goes without it. When YouTube wants to check who's there, it stops and says so. Without a connection it waits,
+searching goes without it, except for age-restricted videos. When YouTube wants to check who's there, it stops and says so. Without a connection it waits,
 and goes on by itself once that's back. It goes on when the terminal is closed, and started again, where it stopped."""
 
 import argparse
@@ -58,6 +59,11 @@ PLACES = (0.03, 0.25, 0.5, 0.75, 0.96)  # where the sounds are compared, of the 
 AT_MOST = 1.0  # seconds one may start before the other
 ALIKE, ALIKE_MOSTLY = 0.88, 0.95  # how alike they have to be: in every place, and in the middle of them
 IN_STEP = 0.030  # seconds nobody notices
+# The whole song, in slices: how far two of them in a row may be from alike (0: the same), and how many times the song's
+# usual distance. AAC and Opus of the same recording stay within 0.02; a muted, bleeped or other word is at 0.1 to 1, also
+# when the voice is well below the guitars. Only where voices are (Hz): the lows hide them, and cymbals and distortion seem
+# different when two copies lie between each other's samples
+SLICE, ELSE_AT, ELSE_TIMES, VOICES = 0.2, 0.08, 6, (200, 2800)
 SAME_TIME = 0.0021  # seconds a picture may move by: Matroska's rounding
 PAUSE = 6  # seconds between videos, so YouTube doesn't mind
 VIDEO_ID = re.compile(r"(?:youtube\.com/(?:watch\?(?:.*&)?v=|shorts/|embed/|live/)|youtu\.be/)([\w-]{11})")
@@ -68,6 +74,11 @@ OFFLINE = re.compile(r"urlopen error|timed out|name resolution|name or service n
                      r"connection (?:refused|reset|aborted)|unreachable|remote end closed|TransportError|HTTP Error 5\d\d|" + PAGES,
                      re.I)
 REFUSED = re.compile(r"HTTP Error 4\d\d", re.I)  # it answers, but not with what was asked for
+AGE = re.compile(r"confirm your age|age.restricted|inappropriate for some users", re.I)
+# What YouTube says about a video that it won't give later, either
+GONE = re.compile(r"unavailable|not available|private|removed|terminated|blocked|copyright|members.only|premieres in|"
+                  r"live event", re.I)
+ASK_FOR_AGE = 2  # age-restricted videos looked at with the login to find one that fits
 HELLO = "https://www.youtube.com/generate_204"  # an empty answer, to see whether YouTube can be reached
 LOOK_AGAIN = 60  # seconds between looks whether the connection is back
 STILL_GONE = 3600  # seconds after which it says once more that it's waiting
@@ -87,6 +98,10 @@ class Stop(Exception):
 
 class NoConnection(Exception):
     """It didn't come through: nothing about this video, which is tried again"""
+
+
+class Restricted(Problem):
+    """It's age-restricted: YouTube shows it only to somebody who's signed in"""
 
 
 class Incomplete(NoConnection):
@@ -119,6 +134,8 @@ def what_youtube_said(e):
     if isinstance(e, premium.Incomplete):
         return Incomplete("YouTube: %s" % e)
     message = str(e).replace("ERROR: ", "").split("\n")[0]
+    if AGE.search(message):
+        return Restricted("YouTube: %s" % message[:200])
     gone = OFFLINE.search(message) and not REFUSED.search(message)
     return (NoConnection if gone else Problem)("YouTube: %s" % message[:200])
 
@@ -167,11 +184,15 @@ class Sounds(object):
         length = max(times) - min(times) if len(times) > 1 else 0
         return sizes * 8 / 1000.0 / length if length else 0
 
-    def pcm(self, path, start, seconds, rate):
-        """The samples from start on, in mono; silence where there's no sound yet, so they count from start"""
-        r = subprocess.run([self.ffmpeg, "-hide_banner", "-nostdin", "-v", "error", "-ss", "%.3f" % start, "-t",
-                            "%.3f" % seconds, "-i", path, "-filter_complex",
-                            "[0:a:0]aresample=%d:async=1:first_pts=0[o]" % rate, "-map", "[o]", "-ac", "1", "-ar", str(rate),
+    def pcm(self, path, start, seconds, rate, only=None):
+        """The samples from start on, in mono; silence where there's no sound yet, so they count from start. only:
+        (from, to), the tones in between"""
+        band = ",highpass=f=%d,lowpass=f=%d,lowpass=f=%d" % (only[0], only[1], only[1]) if only else ""
+        # -ss goes to a keyframe of the picture, also for 0, and in a video that was cut somewhere the first one is later
+        r = subprocess.run([self.ffmpeg, "-hide_banner", "-nostdin", "-v", "error"] + (["-ss", "%.3f" % start] if start > 0 else []) +
+                           ["-t", "%.3f" % seconds, "-i", path, "-filter_complex",
+                            "[0:a:0]aresample=%d:async=1:first_pts=0%s[o]" % (rate, band),
+                            "-map", "[o]", "-ac", "1", "-ar", str(rate),
                             "-f", "s16le", "-"], capture_output=True, timeout=300)
         if r.returncode != 0:
             raise Problem("ffmpeg can't read the sound: %s" % r.stderr.decode("utf-8", "replace").strip()[-200:])
@@ -214,6 +235,67 @@ class Sounds(object):
         if alike < ALIKE_MOSTLY:
             raise Problem("not the same recording")
         return alike, sorted(s for _, s in found)[len(found) // 2]
+
+    def differs(self, one, other, duration, later):
+        """Where other isn't the same as one (seconds), or None: a version with a word bleeped, muted or sung differently is
+        the same recording nearly everywhere. later: what compare found"""
+        rate = 12000
+        a, b = (self.pcm(p, 0, duration + 5, rate, VOICES) for p in (one, other))
+        size, step, lag = int(SLICE * rate), int(SLICE * rate) // 2, -int(round(later * rate))
+        square = lambda x: sum(map(operator.mul, x, x))
+
+        def far(at, x, own, lags):
+            """(how far from alike the slice is at best, at which of these lags)"""
+            alike = []
+            for k in lags:
+                together = 0
+                if 0 <= at + k and at + k + size <= len(b):
+                    y = b[at + k:at + k + size]
+                    together = own * square(y)
+                alike.append(sum(map(operator.mul, x, y)) / math.sqrt(together) if together > 0 else 0.0)
+            i = max(range(len(alike)), key=alike.__getitem__)
+            best = alike[i]
+            if 0 < i < len(alike) - 1:  # it may fit best between two samples
+                left, right = alike[i - 1], alike[i + 1]
+                bend = 2 * best - left - right
+                if bend > 0:
+                    best = min(1.0, best + (left - right) ** 2 / (8 * bend))
+            return 1 - best, lags[i]
+
+        slices, far_looks = [], 200  # so that two that don't fit at all don't take forever
+        for at in range(0, len(a) - size + 1, step):
+            if at + lag < 0 or at + lag + size > len(b):
+                continue  # only one of them has something there
+            x = a[at:at + size]
+            own = square(x)
+            distance = 0.0
+            if own > 0:
+                distance, fits_at = far(at, x, own, range(lag - 2, lag + 3))
+                if distance > ELSE_AT / 2 and far_looks:  # perhaps it's only a little out of step there
+                    far_looks -= 1
+                    around = int(IN_STEP * rate)
+                    distance, fits_at = min((distance, fits_at), far(at, x, own, range(lag - around, lag + around + 1)))
+                if distance < ELSE_AT / 2:
+                    lag = fits_at  # two copies may drift apart slowly
+            slices.append((at / float(rate), math.sqrt(own / size), distance))
+        if not slices:
+            return None
+        middle = lambda values: sorted(values)[len(values) // 2]
+        loud = middle([l for _, l, _ in slices]) / 10  # a quiet place says nothing
+        heard = [d for _, l, d in slices if l > loud]
+        allowed = max(ELSE_AT, ELSE_TIMES * middle(heard)) if heard else 1
+        for (at, l1, d1), (_, l2, d2) in zip(slices, slices[1:]):
+            if min(l1, l2) > loud and min(d1, d2) > allowed:
+                return at + SLICE / 2  # where both of them are
+        return None
+
+    def same(self, one, other, duration):
+        """compare, and the whole song, too"""
+        alike, later = self.compare(one, other, duration)
+        at = self.differs(one, other, duration, later)
+        if at is not None:
+            raise Problem("not the same recording everywhere, it's different at %d:%02d (a bleeped or changed word?)" % divmod(int(round(at)), 60))
+        return alike, later
 
     def picture(self, path):
         """The time and size of every packet of the picture, subtitles and attachments aside"""
@@ -549,7 +631,7 @@ class Better(object):
             raise Stop("not enough room in %s for a copy of the video (%s)" % (self.folder, saver.human(st.st_size)))
         work = tempfile.mkdtemp(prefix="ytcast-sound-")
         try:
-            video_id, sound, alike, shift = self._find(name, path, about, work)
+            video_id, sound, alike, shift = self._find(name, path, about, work)[:4]
             self.note(name, id=video_id)
             try:
                 return self._put(name, path, about, video_id, sound, shift)
@@ -590,23 +672,26 @@ class Better(object):
             raise Stop("not enough room in %s for a copy of the video" % self.folder)
         work = tempfile.mkdtemp(prefix="ytcast-sound-")
         try:
-            video_id, proven = self.link(name, about), False
+            video_id, proven, tried = self.link(name, about), False, []
             while True:
                 if not video_id:
-                    found = self._find(name, path, about, work)
-                    os.remove(found[1])
+                    found = self._find(name, path, about, work, tried, login=True)
                     video_id, proven = found[0], True
                     self.note(name, id=video_id)
+                    if found[4]:  # it came with the login already
+                        return self._put(name, path, about, video_id, found[1], found[3])
+                    os.remove(found[1])
                 sound = self._with_login(video_id, work)
                 if not sound:
                     raise Problem("YouTube Premium has no better sound for it")
                 try:
                     return self._put(name, path, about, video_id, sound,
-                                     self.sounds.compare(path, sound, about["duration"])[1])
+                                     self.sounds.same(path, sound, about["duration"])[1])
                 except Problem as e:
                     if proven or not str(e).startswith(("not the same", "the same recording")):
                         raise
                     os.remove(sound)
+                    tried.append(video_id)
                     video_id = None  # the address it came with may be another version's: looked for by name then
         finally:
             shutil.rmtree(work, ignore_errors=True)
@@ -636,25 +721,49 @@ class Better(object):
                 said = True
             self.login.sleep(min(wait, 60))
 
-    def _find(self, name, path, about, work):
-        """The same video on YouTube: (id, its sound, how alike, how much later it has to come)"""
+    def _find(self, name, path, about, work, but=(), login=False, whole=True):
+        """The same video on YouTube: (id, its sound, how alike, how much later it has to come, whether that's the better
+        sound already). but: ids that aren't it. login: may be used for those that are age-restricted. whole: every word has to
+        be the same, too"""
         known = [i for i in (self.link(name, about),) if i]
         known += ID_IN_NAME.findall(os.path.splitext(os.path.basename(name))[0])
-        tried, why = [], None
+        tried, why, closed, asked = list(but), None, None, 0
+        check = self.sounds.same if whole else self.sounds.compare
+
+        def get(video_id):
+            """(its sound, whether it came with the login)"""
+            nonlocal asked
+            try:
+                return self.youtube.sound(video_id, work), False
+            except Restricted:
+                if not login:
+                    raise Restricted("YouTube: one that may be it is age-restricted; --premium can look at it with your login")
+                if asked >= ASK_FOR_AGE:
+                    raise Restricted("YouTube: too many that may be it are age-restricted")
+            asked += 1
+            try:
+                sound = self._with_login(video_id, work)
+            except Restricted:
+                raise Restricted("YouTube: one that may be it is age-restricted, also with your login; is your age confirmed there?")
+            if not sound:
+                raise Problem("YouTube Premium has no better sound for it")
+            return sound, True
 
         def attempt(ids):
-            nonlocal why
+            nonlocal why, closed
             for video_id in ids:
-                if video_id in tried or len(tried) >= 5:
+                if video_id in tried or len(tried) - len(but) >= 5:
                     continue
                 tried.append(video_id)
                 sound = None
                 try:
-                    sound = self.youtube.sound(video_id, work)
-                    return (video_id, sound) + self.sounds.compare(path, sound, about["duration"])
+                    sound, better = get(video_id)
+                    return (video_id, sound) + check(path, sound, about["duration"]) + (better,)
                 except Problem as e:
                     if sound:
                         os.remove(sound)
+                    if str(e).startswith("YouTube:") and not GONE.search(str(e)):
+                        closed = e
                     if why is None or str(why).startswith(("not the same", "YouTube:")):
                         why = e
             return None
@@ -665,8 +774,10 @@ class Better(object):
                 found = attempt(self.youtube.search(words, about["duration"], artists_of(path, about["tags"])))
                 if found:
                     break
+        if not found and closed:  # none of the others is it, but this one may be
+            raise closed if isinstance(closed, Restricted) else NoConnection(str(closed))
         if not found:
-            raise Problem(str(why) if tried and why else "not found on YouTube")
+            raise Problem(str(why) if why else "not found on YouTube")
         return found
 
     # --- the links
@@ -684,7 +795,7 @@ class Better(object):
             raise Problem("it has no sound to compare")
         work = tempfile.mkdtemp(prefix="ytcast-sound-")
         try:
-            video_id = self._find(name, path, about, work)[0]
+            video_id = self._find(name, path, about, work, whole=False)[0]
         finally:
             shutil.rmtree(work, ignore_errors=True)
         self.note(name, id=video_id)
@@ -817,10 +928,27 @@ class Better(object):
                 time.sleep(self.pause)
         return done, kept
 
-    def undo(self):
-        """The old sound back into every video it was taken from"""
+    def check(self, progress=None):
+        """The videos that got another sound which isn't the same as the old one everywhere. Only looks"""
+        replaced = [(n, os.path.join(self.folder, OLD_SOUNDS, os.path.splitext(n)[0] + ".mka")) for n in self.files()]
+        replaced, other = [(n, old) for n, old in replaced if os.path.exists(old)], []
+        for i, (name, old) in enumerate(replaced):
+            if progress:
+                progress(i + 1, len(replaced))
+            path = os.path.join(self.folder, name)
+            try:
+                self.sounds.same(old, path, self.sounds.about(path)["duration"])
+            except (Problem, saver.SaveError) as e:
+                other.append(name)
+                self.say("%s: %s" % (name, e))
+        self.say("%d with another sound, %s." % (len(replaced), "%d of them not the same as before" % len(other) if other else
+                                                "all the same as before"))
+        return other
+
+    def undo(self, names=None):
+        """The old sound back into every video it was taken from, or into these"""
         back = 0
-        for name in self.files():
+        for name in self.files() if names is None else names:
             old = os.path.join(self.folder, OLD_SOUNDS, os.path.splitext(name)[0] + ".mka")
             path = os.path.join(self.folder, name)
             if not os.path.exists(old):
@@ -947,6 +1075,8 @@ def main(argv=None):
     p.add_argument("--premium", action="store_true", help="with YouTube Premium's better sound, and your login")
     p.add_argument("--list", action="store_true", help="name the videos that would get another sound")
     p.add_argument("--again", action="store_true", help="also those nothing better was found for, or that got their old sound back")
+    p.add_argument("--check", action="store_true", help="listen through those that got another sound, whether a word is "
+                                                        "bleeped, muted or changed in it; with --apply: put the old one back there")
     p.add_argument("--undo", action="store_true", help="put the old sound back (with --match: only there)")
     p.add_argument("--stop", action="store_true", help="stop the one that's running")
     p.add_argument("--data", help=argparse.SUPPRESS)
@@ -989,7 +1119,8 @@ def run(args, home, data):
             time.sleep(0.2)
         print("It's still finishing something. Once it's done, this says that nothing is running:  the same command with --stop")
         return 1
-    if busy:
+    only_listens = args.check and not args.apply  # also while another one is at work
+    if busy and not only_listens:
         print("It's running already. How far it is: tail -f %s\nTo stop it: the same command with --stop" % log)
         return 1
     folder = args.folder
@@ -1015,7 +1146,22 @@ def run(args, home, data):
         return 2
     better = Better(folder, data, sounds, YouTube(engine, tools[0]), say, args.subfolders, args.match, args.skip,
                     login=login)
+
+    def progress(i, n, doing="looking at"):
+        if sys.stdout.isatty():
+            print("\r%s %d of %d ..." % (doing, i, n), end="" if i < n else "\r" + " " * 40 + "\r", flush=True)
+
+    if only_listens:
+        os.nice(10)
+        better.say = lambda message: print("\r%-40s" % message, flush=True)  # the log is the other one's
+        if better.check(lambda i, n: progress(i, n, "listening to")):
+            print("Nothing was changed. The same command with --apply puts the old sound back into these, with --match TEXT only "
+                  "into those with that in their name.%s" % (" Stop the one that's running first: --stop" if busy else ""))
+        return 0
     with alone:
+        if args.check:
+            say("%d put back." % better.undo(better.check(lambda i, n: progress(i, n, "listening to"))))
+            return 0
         if args.undo:
             say("%d put back." % better.undo())
             return 0
@@ -1023,10 +1169,6 @@ def run(args, home, data):
             for name in better.files():  # only those it's about: see --match
                 for key in ("kept", "back", "nolink", "premium"):
                     (better.notes.get(name) or {}).pop(key, None)
-
-        def progress(i, n):
-            if sys.stdout.isatty():
-                print("\rlooking at %d of %d ..." % (i, n), end="" if i < n else "\r" + " " * 40 + "\r", flush=True)
 
         about = better.look(progress)
         wanted = better.report(about, args.premium)

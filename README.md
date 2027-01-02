@@ -221,6 +221,9 @@ python3 -m ytcast_ytdlp.sound /path/to/the/videos --apply --links
 - a video is found by the address in its tags, or by a search for its artist and title. Then the two sounds are compared
   in five places: only the same recording, in step from beginning to end, counts. So a live or karaoke version isn't
   taken for the studio one, and a cover gets the link of that very cover, not of the original
+- before a sound is replaced, the whole song is compared, too: a version with a word bleeped, muted or sung differently
+  isn't taken. `--check` listens through the videos that got another sound before 0.3.3 and names those where that
+  happened; `--check --apply` puts the old sound back there
 - the link becomes the clip's `<uniqueid type="youtube">` in its `.nfo` and in Kodi's library (for apps:
   `VideoLibrary.GetMusicVideos` with the property `uniqueid` gives `{"youtube": "…"}`, the part after
   `https://www.youtube.com/watch?v=`). Nothing else about the clip changes. Videos saved by the receiver have it anyway
@@ -250,7 +253,8 @@ nothing stays on the computer. Without a box it writes that file, to be copied b
 - that file is as good as a password. *Settings → Saving to the library → YouTube Premium's sound* shows how it is, and
   removes it; your Google account can end that login, too (*Security → Your devices*)
 - **YouTube may block accounts that are used outside its own apps.** So the login is used for these two only, once per
-  video; looking videos up, searching and everything else goes without it. The risk stays yours
+  video; looking videos up, searching and everything else goes without it. Only when the one that's looked for may be
+  age-restricted, `--premium` looks at that one with it, too. The risk stays yours
 - when YouTube wants to check that you're not a robot, or the login has run out, it isn't used any more until you sign in
   again. The TV says so, and videos are saved with the usual sound meanwhile
 

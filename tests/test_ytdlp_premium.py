@@ -443,6 +443,43 @@ class CollectionTest(PremiumCase):
         self.assertEqual((login.state()["today"], login.state()["trouble"]), (2, None))
         self.assertIn("A - Known.mkv: AAC", self.said[-1])
 
+    def test_age_restricted(self):
+        """Without the login YouTube doesn't show them: one that may be it is looked at with it, once, and that's its better
+        sound then. Another song costs one question"""
+        login = self.login()
+        self.video("A - Song")
+        FakeYouTube.found = ["right_right"]
+        FakeYouTube.broken = {"v=right_right": "ERROR: [youtube] right_right: Sign in to confirm your age. This video may be "
+                                               "inappropriate for some users.",
+                              "v=another_one": "ERROR: [youtube] another_one: Sign in to confirm your age. This video may be "
+                                               "inappropriate for some users."}
+        self.assertEqual(self.go(), (1, 0), self.said)
+        self.assertEqual([u[-11:] for u in FakeYtdlp.asked], ["right_right"])
+        self.assertIn("right_right", self.said[-1])
+        self.assertEqual(self.better().link("A - Song.mkv", {}), "right_right")
+        # Another song first
+        real, files = FakeYtdlp.process_ie_result, {"right_right": self.at("774.webm"), "another_one": self.at("wrong.webm")}
+
+        def by_song(this, info, download=False):
+            FakeYtdlp.files = {"774": files[info["id"]]}
+            return real(this, info, download)
+        self.video("B - Song")
+        FakeYouTube.found, FakeYtdlp.asked[:] = ["another_one", "right_right"], []
+        with mock.patch.object(FakeYtdlp, "process_ie_result", by_song):
+            self.assertEqual(self.go(), (1, 0), self.said)
+            self.assertEqual([u[-11:] for u in FakeYtdlp.asked], ["another_one", "right_right"])
+            # The address in the file is another song's: nobody asks about that one twice
+            self.video("C - Song", "another_one")
+            FakeYtdlp.asked.clear()
+            self.assertEqual(self.go(), (1, 0), self.said)
+            self.assertEqual([u[-11:] for u in FakeYtdlp.asked], ["another_one", "right_right"])
+        # An account that may not see them, either: the login is fine otherwise, and it isn't the last word
+        self.video("D - Song")
+        FakeYtdlp.fail = "ERROR: [youtube] right_right: Sign in to confirm your age. This video may be inappropriate for some users."
+        self.assertEqual(self.go(), (0, 1), self.said)
+        self.assertIn("is your age confirmed there?; next time again", self.said[-1])
+        self.assertIsNone(login.state()["trouble"])
+
     def test_incomplete(self):
         """yt-dlp couldn't solve YouTube's puzzle: what isn't on its list then isn't missing on YouTube. It's tried again, and
         neither the song nor the account gets a mark for it"""
