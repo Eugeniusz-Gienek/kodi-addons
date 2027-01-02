@@ -272,6 +272,19 @@ password in the settings): a small service that does the same on a stronger mach
 with mvtag. The receiver uses its API (`POST /api/add`, then `GET /api/jobs`, Basic auth and an `X-Mvget: 1`
 header), and the TV shows its steps.
 
+**Skipping what isn't music:** many music videos begin with talk or end with credits. Kinopilot (from 1.8.0 on) knows
+where the music begins and ends in yours, from [SponsorBlock](https://sponsor.ajay.app) or because you've set it. With
+*Save on Kodi* under *Skipped in music videos* it hands that over (from 0.15.0 on), and Kodi skips by itself from then
+on, with any remote and with the phone switched off. For that, a small text file goes next to each video with something
+to skip: an [edit list](https://kodi.wiki/view/Edit_decision_list), with the video's name and `.edl` at the end. Kodi
+reads it whenever it starts the video. The videos themselves stay as they are.
+
+- changes in Kinopilot go there by themselves. With several phones the newer one counts, and what somebody has set by
+  hand counts for more than what SponsorBlock says. You can also edit the files: that counts as set by hand
+- edit lists from elsewhere stay as they are. Ours begin with `## Kinopilot`
+- *Remove from Kodi* in Kinopilot deletes them again. Without the app:
+  `grep -l --include='*.edl' -r '^## Kinopilot' /path/to/the/videos | while read -r f; do rm "$f"; done`
+
 **For remote apps:** the saves wait in a queue, one at a time, and can be followed, reordered and taken back. The
 playing cast is in `Window(Home).Property(ytcast.video_id)` and `Window(Home).Property(ytcast.title)` (empty when no
 cast plays); `Window(Home).Property(ytcast.saved)` has its file name when it was saved before (and is still there).
@@ -311,6 +324,18 @@ that can't be told); a saved one `file`, `sure` (mvtag found it in MusicBrainz o
 when Kodi's scan didn't take it); a failed one `kind`; finished ones the TV's `message` and `at` (Unix time). While the
 login for YouTube Premium's sound doesn't work, there's also `login`: `{"trouble": "check", "since": …, "message": "…"}`
 (`check`: YouTube wants to see that you're not a robot, `expired`, `signedout`, `premium`: the account doesn't have it).
+
+What isn't music goes over the same way:
+
+| Message | Data | What it does |
+|---|---|---|
+| `ytcast.skips` | `{"ask": "k8", "clips": [{"file": "/videos/a.mkv", "length": 215000, "own": "0-14200", "found": "0-13900 200000-215000", "video": "…", "by": 1, "hand": 1767312000000, "at": 1767310000000}], "all": true}` | tells what's known about some videos (fifty at a time, say) and gets back what's newer here. Times are in milliseconds. `own`: set by hand (`""`: play all of it), left out if nobody has; `found`: from SponsorBlock for the YouTube video `video`; `hand` and `at`: when somebody last decided something by hand, and when `found` last changed. `all`: with the last ones of the whole library, edit lists of videos that are gone are deleted |
+| `ytcast.skips_clear` | `{"ask": "k9"}` | deletes all edit lists from here |
+
+`Window(Home).Property(ytcast.skips)` is there while the add-on can do that: `{"files": 57}` is how many videos have an
+edit list from here. `Window(Home).Property(ytcast.skips.answer)` has the answer: `{"ask": "k8", "written": 3, "removed":
+0, "same": 46, "here": [...], "theirs": [...], "failed": [...]}`, where `here` are the videos about which something newer
+is known here, in the same form, `theirs` have an edit list from elsewhere, and `failed` couldn't be written.
 
 ## Building
 

@@ -24,6 +24,7 @@ from .kodi_player import ENGINE, FFMPEG_TOOLS, START_TIMEOUT, KodiPlayer, has_ad
 from .lounge import Session
 from .receiver import Receiver
 from .saving import Saving
+from .skips import Skips
 from .ssdp import Ssdp
 from .store import Store
 
@@ -44,9 +45,12 @@ SAVE_STEPS = {"looking": 30154, "video": 30155, "audio": 30156, "convert": 30157
 #   ytcast.save.answer  JSON {"ask", "answer", "id", "ahead"}: what became of a ytcast.save that had "ask"
 #   ytcast.saved        the playing cast's file name when it was saved before
 #   ytcast.version      this add-on's version, while it runs
+#   ytcast.skips        JSON {"files"}: how many videos have an edit list from here, while it runs
+#   ytcast.skips.answer JSON {"ask", ...}: what became of a ytcast.skips or ytcast.skips_clear (see skips.py)
 # and through JSONRPC.NotifyAll: ytcast.save {"confirmed", "again", "ask", "url", "title"},
-# ytcast.save_cancel {"id"}, ytcast.save_move {"id", "position"}
-SAVE_COMMANDS = ("ytcast.save", "ytcast.save_cancel", "ytcast.save_move")
+# ytcast.save_cancel {"id"}, ytcast.save_move {"id", "position"}, ytcast.skips {"ask", "clips", "all"},
+# ytcast.skips_clear {"ask"}
+COMMANDS = ("ytcast.save", "ytcast.save_cancel", "ytcast.save_move", "ytcast.skips", "ytcast.skips_clear")
 ENGINE_EVERY = 6 * 3600  # how often yt-dlp (when it plays the casts) gets to look for a newer self
 
 
@@ -112,7 +116,7 @@ class Monitor(xbmc.Monitor):
         if method == "Application.OnVolumeChanged" and self.service.receiver:
             self.service.receiver.volume_changed()
         else:  # JSONRPC.NotifyAll from the program entry, Kinopilot or anyone: method is Other.<message>
-            command = next((c for c in SAVE_COMMANDS if method.endswith(c)), None)
+            command = next((c for c in COMMANDS if method.endswith(c)), None)
             if command:
                 self.service.inbox.put((command[len("ytcast."):], sender, data))
 
@@ -129,6 +133,7 @@ class Service(object):
         self.save_serial = 0
         self.saved = Store(os.path.join(DATA, "saved.json"))  # video id -> {"file", "library", "at"}
         self.saved_shown = None
+        self.skips = None  # what Kodi leaves out of the music videos
         self.cast_shown = None
         self.monitor = Monitor(self)
         self.player = KodiPlayer(lambda: self.settings.choice, self.cannot_play, self.log,
@@ -190,6 +195,9 @@ class Service(object):
         for session in self.sessions.values():
             session.start()
         xbmcgui.Window(10000).setProperty("ytcast.version", ADDON.getAddonInfo("version"))
+        self.skips = Skips(Store(os.path.join(DATA, "skips.json")), xbmcvfs, lambda name, value: xbmcgui.Window(
+            10000).setProperty(name, json.dumps(value, separators=(",", ":"))), self.log)
+        self.skips.start()
         self.lost_since = time.time()
         self.log("ready as \"%s\", DIAL on port %d" % (s.name, port))
         if not self.store.get("welcomed"):
@@ -206,6 +214,10 @@ class Service(object):
         self.show_cast(stopping=True)
         xbmcgui.Window(10000).clearProperty("ytcast.save.queue")
         xbmcgui.Window(10000).clearProperty("ytcast.version")
+        if self.skips is not None:
+            self.skips.stop()
+            self.skips = None
+        xbmcgui.Window(10000).clearProperty("ytcast.skips")
         stopping = [threading.Thread(target=session.stop, name="ytcast-stop-%s" % theme, daemon=True)
                     for theme, session in self.sessions.items()]
         for thread in stopping:
@@ -380,6 +392,10 @@ class Service(object):
         if kind in ("save", "save_go", "saving", "save_cancel", "save_move"):
             {"save": self.request_save, "save_go": self.start_saving, "saving": self.saving_news,
              "save_cancel": self.cancel_save, "save_move": self.move_save}[kind](data)
+            return
+        if kind in ("skips", "skips_clear"):
+            if self.skips is not None:
+                self.skips.ask(kind, self.command_data(data))
             return
         if kind == "looked_up":
             self.player.looked_up(data)
